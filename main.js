@@ -182,6 +182,7 @@ stage.addEventListener('pointermove',e=>{ aim(e); const s=strokes.get(e.pointerI
 const end=e=>{ const s=strokes.get(e.pointerId); if(s) s.done=true; if(e.pointerType==='touch') at=null; };
 stage.addEventListener('pointerup',end); stage.addEventListener('pointercancel',end);
 stage.addEventListener('contextmenu',e=>e.preventDefault());
+stage.addEventListener('touchstart',e=>e.preventDefault(),{passive:false}); // iOS: no selection or magnifier while holding; pointer events still come
 function aim(e=at){ at=e; const r=radius(), off=!e||e.pointerType==='touch'||pouring()||stage.classList.contains('menu'); drawCup();
   ring.style.cssText=off?'opacity:0':`opacity:${strokes.size?.18:.4};width:${2*r}px;height:${2*r}px;transform:translate(${e.clientX-r}px,${e.clientY-r}px)`; }
 stage.addEventListener('pointerleave',()=>aim(null));
