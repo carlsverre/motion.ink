@@ -132,11 +132,11 @@ function undo(){ if(sim.undo()) wake(); }
 function clear(){ if(sim.blank) return; sim.mark(); sim.clear(); sim.suit(state.medium); wake(); }
 function save(){ sim.draw(); sim.canvas.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='pigment.png'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1e4); }); }
 
-// Controls appear when an idle pointer comes near their corner; on touch, a tap in the corner does it.
+// Controls appear when an idle pointer comes near their corner; for a finger or pen, a tap in the corner opens them and a tap on the sheet closes them.
 const reach=(n,x,y)=>Math.hypot(n.id==='colors'?x:innerWidth-x, n.id==='utils'?y:innerHeight-y);
 const show=f=>{ navs.forEach(n=>n.classList.toggle('open',f(n))); stage.classList.toggle('menu',navs.some(n=>n.classList.contains('open'))); };
-addEventListener('pointermove',e=>{ if(e.pointerType==='touch'||e.buttons||strokes.size) return; show(n=>reach(n,e.clientX,e.clientY)<(n.classList.contains('open')?265:135)); });
-root.addEventListener('pointerleave',()=>{ show(()=>false); aim(null); });
+addEventListener('pointermove',e=>{ if(e.pointerType!=='mouse'||e.buttons||strokes.size) return; show(n=>reach(n,e.clientX,e.clientY)<(n.classList.contains('open')?265:135)); });
+root.addEventListener('pointerleave',e=>{ if(e.pointerType!=='mouse') return; /* a lifted finger or pen leaves too */ show(()=>false); aim(null); });
 
 // Tilt puck
 const pad=document.createElement('div'); pad.id='tilt'; pad.innerHTML='<b></b>'; pad.tabIndex=0; pad.title='Tilt the sheet: drag, arrow keys, 0 to level';
@@ -172,7 +172,7 @@ const radius=()=>{ const s=state.size[sizeKey()]; return state.air?26+s*70:state
 const strokes=new Map();
 stage.addEventListener('pointerdown',e=>{ if(e.button>0) return;
   const x=e.clientX, y=e.clientY;
-  if(e.pointerType!=='mouse'){ const c=navs.find(n=>reach(n,x,y)<56), was=navs.some(n=>n.classList.contains('open')); if(c||was){ show(n=>n===c&&!n.classList.contains('open')); return; } }
+  if(e.pointerType!=='mouse'){ const c=navs.find(n=>reach(n,x,y)<76), was=navs.some(n=>n.classList.contains('open')); if(c||was){ document.activeElement?.blur(); show(n=>n===c&&!n.classList.contains('open')); return; } }
   show(()=>false); document.activeElement?.blur(); stage.setPointerCapture(e.pointerId);
   if(!strokes.size) sim.mark(); if(!state.air) sim.begin(state.medium); if(state.medium!=='acrylic') cupAt++;
   aim(e); if(e.pointerType==='touch'&&[...strokes.values()].some(s=>s.pen)) return; // a palm next to the pen
