@@ -1,0 +1,97 @@
+// Hardware renderer: every step is a fragment shader over floating point textures.
+import * as G from './shaders.js';
+import { Sheet, resample } from './sim.js';
+
+export class GpuSheet extends Sheet {
+  constructor(canvas){
+    super();
+    const gl=this.gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+    if(!gl) throw Error('This needs WebGL 2, which this browser does not offer.');
+    if(!gl.getExtension('EXT_color_buffer_float')) throw Error('This needs floating point render targets, which this graphics chip does not offer.');
+    this.canvas=canvas; this.vao=gl.createVertexArray(); gl.bindVertexArray(this.vao);
+    this.p={}; for(const k in G) if(k!=='VERT') this.p[k]=this.program(G[k],k);
+  }
+  program(src,name){
+    const gl=this.gl, p=gl.createProgram();
+    for(const [t,s] of [[gl.VERTEX_SHADER,G.VERT],[gl.FRAGMENT_SHADER,src]]){ const o=gl.createShader(t); gl.shaderSource(o,s); gl.compileShader(o);
+      if(!gl.getShaderParameter(o,gl.COMPILE_STATUS)) throw Error(name+': '+gl.getShaderInfoLog(o)); gl.attachShader(p,o); }
+    gl.linkProgram(p); if(!gl.getProgramParameter(p,gl.LINK_STATUS)) throw Error(name+': '+gl.getProgramInfoLog(p));
+    const u={}, n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS); let unit=0;
+    for(let i=0;i<n;i++){ const a=gl.getActiveUniform(p,i), k=a.name.replace('[0]',''); u[k]={loc:gl.getUniformLocation(p,a.name),type:a.type,arr:a.name.endsWith(']')}; if(a.type===gl.SAMPLER_2D) u[k].unit=unit++; }
+    return {p,u};
+  }
+  target(w,h,n,half,filter){
+    const gl=this.gl, t=[], f=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,f);
+    for(let i=0;i<n;i++){ const x=gl.createTexture(); t.push(x); gl.bindTexture(gl.TEXTURE_2D,x);
+      gl.texStorage2D(gl.TEXTURE_2D,1,half?gl.RGBA16F:gl.RGBA32F,w,h);
+      for(const [k,v] of [[gl.TEXTURE_MIN_FILTER,filter?gl.LINEAR:gl.NEAREST],[gl.TEXTURE_MAG_FILTER,filter?gl.LINEAR:gl.NEAREST],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D,k,v);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0+i,gl.TEXTURE_2D,x,0); }
+    gl.drawBuffers(t.map((_,i)=>gl.COLOR_ATTACHMENT0+i));
+    gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+    return {f,t,w,h};
+  }
+  free(x){ for(const o of [x].flat()){ if(!o) continue; if(o.t){ o.t.forEach(t=>this.gl.deleteTexture(t)); this.gl.deleteFramebuffer(o.f); } else Object.values(o).forEach(v=>v?.t&&this.free(v)); } }
+  pass(name,out,uni){
+    const gl=this.gl, {p,u}=this.p[name]; gl.useProgram(p);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,out?out.f:null); gl.viewport(0,0,out?out.w:this.canvas.width,out?out.h:this.canvas.height);
+    if(u.N&&!uni.N) uni={...uni,N:this.N};
+    for(const k in uni){ const a=u[k]; if(!a||uni[k]==null) continue; const v=uni[k];
+      switch(a.type){
+        case gl.SAMPLER_2D: gl.activeTexture(gl.TEXTURE0+a.unit); gl.bindTexture(gl.TEXTURE_2D,v); gl.uniform1i(a.loc,a.unit); break;
+        case gl.FLOAT: gl.uniform1f(a.loc,v); break;
+        case gl.INT: gl.uniform1i(a.loc,v); break;
+        case gl.INT_VEC2: gl.uniform2i(a.loc,...v); break;
+        case gl.FLOAT_VEC2: gl.uniform2f(a.loc,...v); break;
+        case gl.FLOAT_VEC4: gl.uniform4fv(a.loc,v);
+      } }
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+  // The sheet only ever grows, so shrinking the window never crops a painting.
+  resize(cssW,cssH,dpr,cells){
+    this.scale ??= Math.min(1, Math.sqrt(cells/(cssW*cssH)));
+    const c=this.canvas; c.width=Math.round(cssW*dpr); c.height=Math.round(cssH*dpr); this.dpr=dpr;
+    const w=Math.max(this.w,Math.ceil(cssW*this.scale)), h=Math.max(this.h,Math.ceil(cssH*this.scale));
+    if(w>this.w||h>this.h){
+      const old=this.f&&this.layers(false), {blank}=this;
+      this.free([this.f,this.d,this.v,this.b,this.edge,this.optics].flat());
+      this.w=w; this.h=h; this.N=[w,h]; const two=(...a)=>[0,1].map(()=>this.target(...a)), e=[w,h].map(x=>Math.ceil(x/4));
+      this.f=two(w,h,3); this.d=two(w,h,2); this.v=two(w,h,1); this.b=two(w,h,1,true,true);
+      this.edge=two(...e,1,true,true); this.optics=this.target(w,h,2,true,true);
+      this.clear(); if(old){ this.putLayers(old); this.drop(old); this.blank=blank; }
+    }
+    this.papers();
+  }
+  papers(){
+    this.free([this.paper,this.fine]);
+    this.paper=this.target(this.w,this.h,1,true); this.pass('PAPER',this.paper,{px:1/this.scale,kind:this.kind});
+    this.fine=this.target(this.canvas.width,this.canvas.height,1,true); this.pass('PAPER',this.fine,{px:1/this.dpr,kind:this.kind});
+  }
+  copy(a,b){ this.pass('COPY',b,{T0:a.t[0],T1:a.t[1]??a.t[0],T2:a.t[2]??a.t[0],M:[a.w,a.h]}); }
+  layers(half=true){ const {w,h}=this, l={f:this.target(w,h,3,half),d:this.target(w,h,2,half),b:this.target(w,h,1,true)}; for(const k of 'fdb') this.copy(this[k][0],l[k]); return l; }
+  putLayers(l){ for(const k of 'fdb') this.copy(l[k],this[k][0]); }
+  drop(l){ this.free([l.f,l.d,l.b]); }
+  fill(t,c){ const gl=this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER,t.f); gl.clearColor(...c); gl.clear(gl.COLOR_BUFFER_BIT); }
+  wipe(rgb){ for(const t of [this.f,this.d,this.v].flat()) this.fill(t,[0,0,0,0]); for(const t of this.b) this.fill(t,[...rgb,0]); }
+  bake(){ this.pass('OPTICS',this.b[1],{...this.state,medium:this.m.id,bake:1}); this.b.reverse(); for(const x of [this.f,this.d,this.v].flat()) this.fill(x,[0,0,0,0]); }
+  getGround(){ const {gl,w,h}=this, data=new Float32Array(w*h*4); gl.bindFramebuffer(gl.FRAMEBUFFER,this.b[0].f); gl.readPixels(0,0,w,h,gl.RGBA,gl.FLOAT,data); return {data,w,h,scale:this.scale}; }
+  putGround(g){ const {gl,w,h}=this; gl.bindTexture(gl.TEXTURE_2D,this.b[0].t[0]); gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.FLOAT,resample(g,w,h,this.scale)); }
+  destroy(){ this.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
+  get state(){ const [A,P0,P1]=this.f[0].t, [D0,D1]=this.d[0].t; return {A,P0,P1,D0,D1,V:this.v[0].t[0],B:this.b[0].t[0],H:this.paper.t[0],E:this.edge[0].t[0],N:this.N}; }
+  stampPass(u){
+    if(!u.tool){ this.pass('STAMP',this.f[1],{...this.state,...u}); this.f.reverse(); }
+    if(u.tool||!u.medium){ this.pass('STAMP_FORCE',this.v[1],{...this.state,...u}); this.v.reverse(); }
+  }
+  stepPass(u,n){
+    const e=this.edge, N=[e[0].w,e[0].h];
+    this.pass('EDGE',e[1],{T:this.f[0].t[0],dir:[1,0],first:1,N}); this.pass('EDGE',e[0],{T:e[1].t[0],dir:[0,1],first:0,N});
+    for(let i=0;i<n;i++){
+      this.pass('VEL',this.v[1],{...this.state,...u}); this.v.reverse();
+      this.pass('MOVE',this.f[1],{...this.state,...u}); this.f.reverse();
+    }
+    const s={...this.state,...u}; this.pass('REACT_FILM',this.f[1],s); this.pass('REACT_SHEET',this.d[1],s); this.f.reverse(); this.d.reverse();
+  }
+  draw(){
+    this.pass('OPTICS',this.optics,{...this.state,medium:this.m.id,bake:0});
+    const c=this.canvas; this.pass('SHOW',null,{R:this.optics.t[0],T:this.optics.t[1],B:this.b[0].t[0],H:this.fine.t[0],paper:this.kind,res:[c.width,c.height],view:[this.scale/this.dpr/this.w,this.scale/this.dpr/this.h],medium:this.m.id});
+  }
+}

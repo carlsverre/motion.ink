@@ -1,0 +1,294 @@
+// All simulation state lives on one grid. Row 0 is the top of the sheet.
+//   A  = film height w, paper saturation s, surfactant b, dissolved additive q
+//   V  = velocity on the right/bottom cell faces (xy), external surface force (zw)
+//   P0 = suspended pigment absorption K.rgb, mass     P1 = scattering S.rgb, granulating mass
+//   D0, D1 = the same two for pigment settled on the sheet (acrylic: the lower paint layer)
+//   B  = everything painted in an earlier medium: color, relief
+//   H  = sheet: height, contact line roughness, fibre conductance, broad noise
+//   E  = blurred wet mask, for faster drying near the contact line
+
+export const VERT = `#version 300 es
+void main(){ gl_Position = vec4(vec2((gl_VertexID<<1)&2, gl_VertexID&2)*2.-1., 0., 1.); }`;
+
+const HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform ivec2 N;
+ivec2 q;
+#define F(t,o) texelFetch(t, clamp(q+(o), ivec2(0), N-1), 0)
+#define X ivec2(1,0)
+#define Y ivec2(0,1)
+#define WET .004
+`;
+
+const NOISE = `
+float hash(vec2 p){ vec3 a=fract(vec3(p.xyx)*.1031); a+=dot(a,a.yzx+33.33); return fract((a.x+a.y)*a.z); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+`;
+
+export const PAPER = HEAD + NOISE + `
+uniform float px; uniform int kind; out vec4 o;
+void main(){
+  vec2 p = gl_FragCoord.xy*px; mat2 r = mat2(.8,.6,-.6,.8);
+  vec2 w = p + 3.*vec2(vn(p/9.), vn(p/9.+40.));
+  float h;
+  if(kind==0){                       // cold pressed cotton
+    h = .42*vn(r*w/5.6) + .28*vn(r*r*w/3.1+7.) + .18*vn(w/13.) + .12*vn(p/1.5);
+    h = smoothstep(.24,.76,h);
+  } else if(kind==1){                // primed canvas, plain weave
+    vec2 c = p/3.6, f = abs(fract(c)-.5)*2.; float k = mod(floor(c.x)+floor(c.y),2.);
+    h = mix(1.-f.x*f.x, 1.-f.y*f.y, k)*.75 + .25*vn(p/2.);
+  } else h = .5 + .06*(vn(p/2.)-.5); // synthetic, nonporous
+  float line = .45*vn(p/31.) + .4*vn(r*p/12.+3.) + .15*vn(p/5.+9.);
+  float fib = .5*vn(r*p*vec2(.35,.06)) + .5*vn(r*r*r*p*vec2(.05,.3)+5.);
+  o = vec4(h, smoothstep(.25,.75,line), smoothstep(.2,.8,fib), vn(p/60.));
+}`;
+
+// Thin film momentum: gravity, sheet relief, surface tension, tilt, Marangoni stress,
+// lateral viscosity and an implicit no-slip drag that grows as the film thins.
+export const VEL = HEAD + `
+uniform sampler2D A, V, H; uniform vec2 tilt;
+uniform float G, relief, sigma, mu, visc, marB, pin, damp, ragged, finger;
+out vec4 o;
+float gate(float v, float force, vec4 a, vec4 b, float na, float nb){
+  float d = v>0. ? a.x : b.x; vec4 r = v>0. ? b : a; float n = v>0. ? nb : na;
+  if(d<WET) return 0.;
+  if(r.x<WET && d + force*6. < pin*(1.+ragged*(n-.45))*(1.-damp*r.y)) return 0.;
+  if(r.x<WET*8.) v*=1.-finger*(1.-n*n);          // the front runs faster along easy paths
+  return clamp(v,-.24,.24);
+}
+void main(){
+  q = ivec2(gl_FragCoord.xy);
+  vec4 c=F(A,ivec2(0)), r=F(A,X), u=F(A,Y);
+  float l=F(A,-X).x, d=F(A,-Y).x, rr=F(A,2*X).x, uu=F(A,2*Y).x, ru=F(A,X+Y).x, rd=F(A,X-Y).x, ul=F(A,Y-X).x;
+  vec4 hc=F(H,ivec2(0)), hr=F(H,X), hu=F(H,Y);
+  float pc = G*(c.x+relief*hc.x) - sigma*(r.x+l+u.x+d-4.*c.x);
+  float pr = G*(r.x+relief*hr.x) - sigma*(rr+c.x+ru+rd-4.*r.x);
+  float pu = G*(u.x+relief*hu.x) - sigma*(uu+c.x+ru+ul-4.*u.x);
+  vec4 v = F(V,ivec2(0));
+  vec2 lap = F(V,X).xy+F(V,-X).xy+F(V,Y).xy+F(V,-Y).xy-4.*v.xy;
+  vec2 hf = .5*(c.x+vec2(r.x,u.x));
+  vec2 f = vec2(pc-pr,pc-pu) + tilt + marB*(c.z-vec2(r.z,u.z))/(hf+.15) + v.zw/(hf+.2);
+  vec2 n = (v.xy + visc*lap + f)/(1. + 3.*mu/(hf*hf+.002) + max(vec2(0), hf*(6.5*G+52.*sigma)-1.)); // last term: just enough damping for deep film to stay stable
+  float ff = length(v.zw);
+  n.x = gate(n.x, ff, c, r, hc.y, hr.y);
+  n.y = gate(n.y, ff, c, u, hc.y, hu.y);
+  if(q.x>=N.x-1) n.x=0.; if(q.y>=N.y-1) n.y=0.;
+  o = vec4(n, v.zw*.93);
+}`;
+
+// Conservative finite volume transport. What leaves one cell enters the next.
+// A superbee limiter keeps colour fronts sharp without a fluid solver's usual blur.
+export const MOVE = HEAD + `
+uniform sampler2D A, V, P0, P1, H; uniform float mar, diff, capD;
+layout(location=0) out vec4 oA; layout(location=1) out vec4 o0; layout(location=2) out vec4 o1;
+struct Cell { vec4 a, p, s; };
+Cell at(ivec2 o){ return Cell(F(A,o), F(P0,o), F(P1,o)); }
+// How far to lean towards the receiver, 0 to 1. One answer for all channels, the most careful one:
+// limited separately, the channels of a pigment would come apart and invent colors nobody poured.
+float lean(vec4 e, vec4 back, vec4 sum){
+  vec4 r=back*sign(e)/(abs(e)+1e-7), f=clamp(2.*r,0.,1.)+step(abs(e),.02*sum+1e-6);
+  return min(1.,min(min(f.x,f.y),min(f.z,f.w)));
+}
+// across the face between L and R (LL and RR lie behind them); positive v goes from L to R
+Cell flux(Cell LL, Cell L, Cell R, Cell RR, float v, float cond){
+  float low=min(L.a.x,R.a.x), mv = low>WET ? clamp(mar*(L.a.z-R.a.z),-.2,.2) : 0.;
+  float t = clamp(v+mv,-.24,.24), sg = t>0. ? 1. : -1.;
+  Cell d=R, r=L, u=RR; if(t>0.){ d=L; r=R; u=LL; }
+  float wd=max(d.a.x,1e-4); vec3 i=1./vec3(wd, max(r.a.x,1e-4), max(u.a.x,1e-4));
+  vec4 c0=d.p*i.x, r0=r.p*i.y, c1=d.s*i.x, r1=r.s*i.y;
+  float k = low>WET ? diff*low*cond*sg : 0.;
+  vec4 e0=r0-c0, e1=r1-c1;
+  float h=.5*(1.-abs(t))*min(lean(e0,c0-u.p*i.z,c0+r0), lean(e1,c1-u.s*i.z,c1+r1));
+  return Cell(vec4((v>0.?L.a.x:R.a.x)*v, capD*(L.a.y-R.a.y)*cond, d.a.zw*t),
+    (c0+h*e0)*wd*t - k*e0, (c1+h*e1)*wd*t - k*e1);
+}
+void main(){
+  q = ivec2(gl_FragCoord.xy);
+  vec4 v=F(V,ivec2(0)); float vl=q.x>0?F(V,-X).x:0., vd=q.y>0?F(V,-Y).y:0.;
+  float h=F(H,ivec2(0)).z;
+  #define CD(o) (.15+.85*(h+F(H,o).z))
+  Cell c=at(ivec2(0)), l=at(-X), r=at(X), d=at(-Y), u=at(Y);
+  Cell a=flux(at(-2*X),l,c,r,vl,CD(-X)), b=flux(l,c,r,at(2*X),v.x,CD(X));
+  Cell e=flux(at(-2*Y),d,c,u,vd,CD(-Y)), f=flux(d,c,u,at(2*Y),v.y,CD(Y));
+  oA=max(c.a+a.a-b.a+e.a-f.a, vec4(0));
+  o0=max(c.p+a.p-b.p+e.p-f.p, vec4(0));
+  o1=max(c.s+a.s-b.s+e.s-f.s, vec4(0));
+}`;
+
+// Slow exchange once per tick: absorption, evaporation, settling, lifting, cell nucleation.
+// Compiled twice, writing either the film (FILM) or the settled layer.
+const REACT_ = NOISE + `
+uniform sampler2D A, P0, P1, D0, D1, H, E;
+uniform float k, absorb, evap, evapEdge, evapS, settle, lift, lag, bDecay, nucleate, seed, dry;
+#ifdef FILM
+layout(location=0) out vec4 oA; layout(location=1) out vec4 o0; layout(location=2) out vec4 o1;
+#else
+layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
+#endif
+void main(){
+  q=ivec2(gl_FragCoord.xy);
+  vec4 a=F(A,ivec2(0)), p0=F(P0,ivec2(0)), p1=F(P1,ivec2(0)), d0=F(D0,ivec2(0)), d1=F(D1,ivec2(0)), h=F(H,ivec2(0));
+  float edge = 1.-texture(E,(vec2(q)+.5)/vec2(N)).x;
+  float in_ = min(a.x, absorb*k*a.x/(a.x+.05)*max(0.,1.-a.y)*(.6+.8*h.z));
+  a.x-=in_; a.y=min(1.,a.y+in_*1.6);
+  a.x=max(0., a.x - evap*k*(1.+evapEdge*edge*edge*edge)*a.x/(a.x+.05) -  // a thin rim clings to the sheet and keeps drawing pigment outwards
+      dry*(.004+.03*a.x));
+  a.y=max(0., a.y*(1.-evapS*k-dry*.06) - .00005*k);
+  if(a.x<.0015) a.x=0.;
+  a.z*=1.-bDecay*k; if(a.x<WET) a.zw*=.9;
+  // silicone comes out of solution as droplets
+  if(nucleate>0. && a.x>.15){
+    vec2 cell=floor(vec2(q)/9.); float r=hash(cell+seed*17.3);
+    vec2 c=(cell+.25+.5*vec2(hash(cell+seed+3.),hash(cell+seed+8.)))*9.;
+    float sz=.8+2.6*pow(hash(cell+seed+5.),3.);
+    if(r<nucleate*k*min(a.w/a.x,1.) && distance(vec2(q),c)<sz){ a.z+=3.2; a.w*=.3; }
+  }
+  float gran = p1.w/max(p0.w,1e-5), valley=1.-h.x;
+  float dryNow = 1.-smoothstep(.0,.045,a.x);
+  float dn = clamp(settle*k*mix(1., .35+1.3*valley, gran) + dryNow*.22*k, 0., 1.);
+  float up = clamp(lift*k*a.x/(a.x+.08)*mix(1., .5+h.x, gran), 0., 1.)*(1.-dryNow);
+  vec4 m0=p0*dn-d0*up, m1=p1*dn-d1*up;
+  p0-=m0; p1-=m1; d0+=m0; d1+=m1;
+  // in a pour the lower layer trails the surface, so an opening cell shows older colour
+  if(lag>0. && a.x>.08){ float c=lag*k*smoothstep(.5,.95,p0.w/(a.x+1e-4)); d0=mix(d0,p0/a.x*.9,c); d1=mix(d1,p1/a.x*.9,c); }
+  // whatever reaches the rim runs off the sheet
+  if(min(min(q.x,q.y),min(N.x-1-q.x,N.y-1-q.y))<2){ a.xzw*=.7; p0*=.7; p1*=.7; }
+#ifdef FILM
+  oA=a;
+#endif
+  o0=max(p0,vec4(0)); o1=max(p1,vec4(0));
+#ifndef FILM
+  o0=max(d0,vec4(0)); o1=max(d1,vec4(0));
+#endif
+}`;
+export const REACT_FILM = HEAD + '#define FILM\n' + REACT_;
+export const REACT_SHEET = HEAD + REACT_;
+
+export const EDGE = HEAD + `
+uniform sampler2D T; uniform vec2 dir; uniform int first; out vec4 o;
+void main(){
+  vec2 s=vec2(N); float t=0., n=0.;
+  for(int i=-4;i<=4;i++){ float g=exp(-float(i*i)/7.); vec2 p=(gl_FragCoord.xy+dir*float(i))/s;
+    float x = first==1 ? step(WET, texelFetch(T, clamp(ivec2(p*vec2(textureSize(T,0))),ivec2(0),textureSize(T,0)-1),0).x) : texture(T,p).x;
+    t+=x*g; n+=g; }
+  o=vec4(t/n);
+}`;
+
+// Brush, dropper, pouring stream and breath. seg = capsule, sr = radius, dwell, weight, dryness
+const STAMP_ = NOISE + `
+uniform sampler2D A, P0, P1, V, H;
+uniform vec4 seg[16], sr[16]; uniform int count, medium, tool; uniform vec4 K, S; uniform float water, load, surf, seed;
+#ifdef FORCE
+out vec4 oV;
+#else
+layout(location=0) out vec4 oA; layout(location=1) out vec4 o0; layout(location=2) out vec4 o1;
+#endif
+void main(){
+  q=ivec2(gl_FragCoord.xy); vec2 x=vec2(q)+.5;
+  vec4 h=F(H,ivec2(0)), a=F(A,ivec2(0)); float e=0., cov=0.; vec2 push=vec2(0);
+  for(int i=0;i<count;i++){
+    vec4 g=seg[i]; vec4 s=sr[i]; vec2 d=g.zw-g.xy; float L=length(d);
+    vec2 u=L>1e-3?d/L:vec2(1,0), y=x-g.xy;
+    float r=s.x*(medium==1?1.:1.+.16*(h.y-.5)+.1*(h.x-.5));
+    float t=dot(y,u), off=abs(dot(y,vec2(-u.y,u.x)));
+    float dist=length(y-u*clamp(t,0.,L));
+    if(dist>r) continue;
+    float soft=smoothstep(r,tool==1?0.:r-1.6,dist);
+    float ch=sqrt(max(r*r-off*off,.01));
+    // share of the brush that passes over here; the first and last capsule of a stroke have round, full ends
+    int ends=int(s.z+.5); float lo=(ends&1)==1&&medium!=1?t-ch:max(0.,t-ch), hi=(ends&2)==2&&medium!=1?t+ch:min(L,t+ch);
+    float pass=max(0.,hi-lo)/(2.*ch);
+    float hit = medium==1 ? s.z : pass + s.y*smoothstep(r,r*.55,length(x-g.zw));
+    if(medium==0 && tool==0){                                  // a fast, thirsty brush only touches the peaks
+      float br=.65*h.x+.35*vn(vec2(off*sign(dot(y,vec2(-u.y,u.x)))*.9, t*.03)+seed);
+      hit*=mix(1., smoothstep(s.w-.38,s.w-.14,br+a.x*2.), step(.06,s.w));
+    }
+    e+=hit*soft; cov=max(cov,soft); push+=(L>.01?d:vec2(0))*soft;
+  }
+#ifdef FORCE
+  vec4 v=F(V,ivec2(0)); float m=length(push);
+  float lim=tool==1?.075:.018; push*=tool==1?.009:.0016; m=length(push); if(m>lim) push*=lim/m;
+  v.zw += push*(tool==1?.7+.6*h.w:1.); m=length(v.zw); if(m>lim*1.6) v.zw*=lim*1.6/m;
+  oV=v;
+#else
+  vec4 p0=F(P0,ivec2(0)), p1=F(P1,ivec2(0));
+  if(tool==0){
+    if(medium==1){
+      float w1=min(a.x+water*e, 4.);
+      if(load>0.){ float m=min(1., cov*.5*step(1e-5,e));       // the stream lands on top
+        p0=mix(p0,vec4(K.rgb,K.a)*load*w1,m); p1=mix(p1,S*load*w1,m); a.w=mix(a.w,surf*w1,m); a.x=w1; }
+      else if(hash(floor(x/3.)+seed)>.985 && a.x>.05) a.z+=2.6*cov;
+    } else {
+      float dw=water*e*max(0.,1.-a.x/(medium==0?1.5:2.2));
+      a.x+=dw; a.y=medium==0?min(1.,a.y+dw*.5):0.;
+      float c=medium==0?water*e:dw;
+      p0+=K*load*c; p1+=S*load*c; a.z=mix(a.z, max(a.z,surf), min(1.,e*2.));
+    }
+  }
+  oA=a; o0=p0; o1=p1;
+#endif
+}`;
+export const STAMP = HEAD + STAMP_;
+export const STAMP_FORCE = HEAD + '#define FORCE\n' + STAMP_;
+
+export const COPY = HEAD + `
+uniform sampler2D T0, T1, T2; uniform ivec2 M;
+layout(location=0) out vec4 a; layout(location=1) out vec4 b; layout(location=2) out vec4 c;
+void main(){ ivec2 p=ivec2(gl_FragCoord.xy);
+  if(any(greaterThanEqual(p,M))){ a=b=c=vec4(0); return; }
+  a=texelFetch(T0,p,0); b=texelFetch(T1,p,0); c=texelFetch(T2,p,0); }`;
+
+// Kubelka-Munk: each layer's reflectance and transmittance from its absorption and scattering.
+// With bake set it writes the finished color and relief, which becomes the ground for a new medium.
+export const OPTICS = HEAD + `
+uniform sampler2D A, P0, P1, D0, D1, B; uniform int medium, bake;
+layout(location=0) out vec4 oR; layout(location=1) out vec4 oT;
+void km(vec3 K, vec3 S, out vec3 R, out vec3 T){
+  S=max(S,vec3(1e-4)); vec3 a=1.+max(K,vec3(1e-6))/S, b=sqrt(a*a-1.), x=min(b*S,vec3(18.));
+  vec3 s=sinh(x), c=a*s+b*cosh(x); R=s/c; T=b/c;
+}
+void main(){ q=ivec2(gl_FragCoord.xy); vec4 a=F(A,ivec2(0));
+  vec3 k=F(P0,ivec2(0)).rgb, s=F(P1,ivec2(0)).rgb, dk=F(D0,ivec2(0)).rgb, ds=F(D1,ivec2(0)).rgb, R, T;
+  if(medium==1){ vec3 r,t; km(k,s,R,T); km(dk,ds,r,t); vec3 m=1./(1.-R*r); R=R+T*T*r*m; T=T*t*m; }
+  else km(k+dk,s+ds,R,T);
+  if(bake==1){ vec4 b=F(B,ivec2(0)); oR=vec4(R+T*T*b.rgb/(1.-b.rgb*R), b.a+(medium==1?a.x*.6:0.)); return; }
+  oR=vec4(R,a.x); oT=vec4(T,a.y);
+}`;
+
+export const SHOW = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform sampler2D R, T, B, H; uniform vec2 res, view; uniform int medium, paper; out vec4 o;
+vec4 smoothed(sampler2D t, vec2 uv){         // cubic B-spline in four bilinear taps
+  vec2 s=vec2(textureSize(t,0)), p=uv*s-.5, i=floor(p), f=p-i, g=1.-f;
+  vec2 w0=g*g*g/6., w1=(4.-6.*f*f+3.*f*f*f)/6., w3=f*f*f/6., a=w0+w1, b=1.-a, w2=b-w3;
+  vec2 u=(i-.5+w1/a)/s, v=(i+1.5+w3/b)/s;
+  return (texture(t,u)*a.x+texture(t,vec2(v.x,u.y))*b.x)*a.y+(texture(t,vec2(u.x,v.y))*a.x+texture(t,v)*b.x)*b.y;
+}
+float film(vec2 p){ return texture(R,p).a + texture(B,p).a; }
+float sheet(vec2 p){ return texelFetch(H, clamp(ivec2(p),ivec2(0),textureSize(H,0)-1),0).x; }
+void main(){
+  vec2 p=vec2(gl_FragCoord.x, res.y-gl_FragCoord.y), uv=p*view, e=1.2/vec2(textureSize(R,0));
+  vec4 r=smoothed(R,uv), t=smoothed(T,uv);
+  vec4 base=smoothed(B,uv); float w=r.a, all=w+base.a, wet=smoothstep(.01,.12,w);
+  vec2 gf=vec2(film(uv+vec2(e.x,0))-film(uv-vec2(e.x,0)), film(uv+vec2(0,e.y))-film(uv-vec2(0,e.y)));
+  vec2 gs=vec2(sheet(p+vec2(1,0))-sheet(p-vec2(1,0)), sheet(p+vec2(0,1))-sheet(p-vec2(0,1)));
+  float tooth = paper==0?.17:paper==1?.10:.05, fill = exp(-all*(medium==1?7.:3.));
+  vec2 g = gs*tooth*fill + gf*(medium==1?.52:medium==0?.5:.7);
+  vec3 n=normalize(vec3(-g,1.)), l=normalize(vec3(-.5,-.62,.95));
+  float shade=max(dot(n,l),0.)/l.z;
+  vec3 sub = base.rgb*mix(1., .93, t.a*float(paper==0));
+  vec3 c = r.rgb + t.rgb*t.rgb*sub/(1.-sub*r.rgb);
+  c *= mix(1., shade, .85);
+  if(all>.02){                                 // short march towards the light through the paint relief
+    float occ=0.; for(int i=1;i<=7;i++){ float s=float(i*i)*.22+.6; occ=max(occ,(film(uv+vec2(-.63,-.78)*s*e)-all)*.55/s-.12); }
+    c *= 1.-min(.45,occ*(medium==1?1.6:.6));
+  }
+  vec3 hv=normalize(l+vec3(0,0,1)); vec2 rf=2.*n.xy*n.z;
+  float gloss=pow(max(dot(n,hv),0.),70.)*(medium==1?.5:.35);
+  float sky=smoothstep(.05,.5,dot(rf,normalize(vec2(-.6,-.8))))*(medium==1?.13:.07);
+  c += max(wet,smoothstep(.02,.2,base.a)*.6)*(gloss+sky);
+  c = max(c,0.); c = mix(12.92*c, 1.055*pow(c,vec3(1./2.4))-.055, step(.0031308,c));
+  float dn=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453);
+  o=vec4(c+(dn-.5)/255.,1);
+}`;

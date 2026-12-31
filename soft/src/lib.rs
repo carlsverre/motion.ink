@@ -1,0 +1,536 @@
+//! The software renderer: shaders.js on the CPU. Same equations and constants, one function per
+//! shader. What differs is the bookkeeping: rows remember which span of cells was ever wet, dry
+//! cells are skipped, and only changed pixels are drawn again.
+mod v;
+use v::*;
+
+const WET: f32 = 0.004;
+
+/// Filled in by sim.js before a call. Names as in MEDIA and the shaders.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Params {
+    g: f32, relief: f32, sigma: f32, mu: f32, visc: f32, mar_b: f32, pin: f32, ragged: f32, damp: f32, finger: f32,
+    mar: f32, diff: f32, cap_d: f32, absorb: f32, evap: f32, evap_edge: f32, evap_s: f32, settle: f32, lift: f32,
+    lag: f32, b_decay: f32, nucleate: f32, tilt_x: f32, tilt_y: f32, k: f32, seed: f32, dry: f32,
+    medium: f32, tool: f32, water: f32, load: f32, surf: f32, count: f32,
+    ink_k: [f32; 4], ink_s: [f32; 4], seg: [[f32; 4]; 16], sr: [[f32; 4]; 16],
+}
+
+struct Sim {
+    w: usize, h: usize, vw: usize, vh: usize, view: f32,
+    a: Vec<F4>, p0: Vec<F4>, p1: Vec<F4>, v: Vec<F4>,
+    a2: Vec<F4>, p02: Vec<F4>, p12: Vec<F4>, v2: Vec<F4>,
+    d0: Vec<F4>, d1: Vec<F4>, base: Vec<F4>, sheet: Vec<F4>, inv: Vec<f32>,
+    r: Vec<F4>, t: Vec<F4>,
+    edge: Vec<f32>, edge2: Vec<f32>, ew: usize, eh: usize,
+    fine: Vec<f32>, img: Vec<u32>, lut: Vec<f32>, paper: i32,
+    /// wet span per row, and what changed since the last draw
+    span: Vec<(i32, i32)>, dirty: Vec<(i32, i32)>,
+    f0: Vec<[F4; 3]>,
+}
+
+static mut SIM: Option<Sim> = None;
+static mut PARAMS: Params = unsafe { core::mem::zeroed() };
+#[allow(static_mut_refs)]
+fn sim() -> &'static mut Sim { unsafe { SIM.as_mut().unwrap_unchecked() } }
+#[allow(static_mut_refs)]
+fn par() -> &'static Params { unsafe { &PARAMS } }
+
+#[no_mangle]
+pub extern "C" fn params() -> *mut f32 { (&raw mut PARAMS).cast() }
+
+fn sheet_at(px: f32, py: f32, kind: i32) -> F4 {
+    let rot = |x: f32, y: f32| (0.8 * x - 0.6 * y, 0.6 * x + 0.8 * y);
+    let (bx, by) = (px + 3. * noise(px / 9., py / 9.), py + 3. * noise(px / 9. + 40., py / 9. + 40.));
+    let h = match kind {
+        0 => {
+            let (rx, ry) = rot(bx, by);
+            let (sx, sy) = rot(rx, ry);
+            smooth(0.24, 0.76, 0.42 * noise(rx / 5.6, ry / 5.6) + 0.28 * noise(sx / 3.1 + 7., sy / 3.1 + 7.)
+                + 0.18 * noise(bx / 13., by / 13.) + 0.12 * noise(px / 1.5, py / 1.5))
+        }
+        1 => {
+            let (cx, cy) = (px / 3.6, py / 3.6);
+            let f = |c: f32| { let f = ((c - c.floor()) - 0.5).abs() * 2.; 1. - f * f };
+            let odd = (cx.floor() + cy.floor()).rem_euclid(2.);
+            (f(cx) + (f(cy) - f(cx)) * odd) * 0.75 + 0.25 * noise(px / 2., py / 2.)
+        }
+        _ => 0.5 + 0.06 * (noise(px / 2., py / 2.) - 0.5),
+    };
+    let (rx, ry) = rot(px, py);
+    let (tx, ty) = rot(rx, ry);
+    let (tx, ty) = rot(tx, ty);
+    let line = 0.45 * noise(px / 31., py / 31.) + 0.4 * noise(rx / 12. + 3., ry / 12. + 3.) + 0.15 * noise(px / 5. + 9., py / 5. + 9.);
+    let fib = 0.5 * noise(rx * 0.35, ry * 0.06) + 0.5 * noise(tx * 0.05 + 5., ty * 0.3 + 5.);
+    F4::new(h, smooth(0.25, 0.75, line), smooth(0.2, 0.8, fib), noise(px / 60., py / 60.))
+}
+
+/// A grid of w by h cells drawn into vw by vh pixels, `view` cells per pixel.
+#[no_mangle]
+#[allow(static_mut_refs)]
+pub extern "C" fn alloc(w: usize, h: usize, vw: usize, vh: usize, view: f32) {
+    let n = w * h;
+    let z = || vec![F4::ZERO; n];
+    let (ew, eh) = (w.div_ceil(4), h.div_ceil(4));
+    let lut = (0..4097).map(|i| { let c = (i as f32 / 4096.).powi(2); 255. * if c < 0.0031308 { 12.92 * c } else { 1.055 * c.powf(1. / 2.4) - 0.055 } }).collect();
+    unsafe {
+        SIM = None;
+        SIM = Some(Sim {
+            w, h, vw, vh, view, a: z(), p0: z(), p1: z(), v: z(), a2: z(), p02: z(), p12: z(), v2: z(), d0: z(), d1: z(), base: z(), sheet: z(),
+            inv: vec![0.; n], r: z(), t: z(), edge: vec![0.; ew * eh], edge2: vec![0.; ew * eh], ew, eh,
+            fine: vec![0.; vw * vh], img: vec![0; vw * vh], lut, paper: 0, span: vec![(i32::MAX, 0); h], dirty: vec![(0, w as i32); h], f0: vec![[F4::ZERO; 3]; w],
+        });
+    }
+}
+#[no_mangle]
+pub extern "C" fn set_view(vw: usize, vh: usize, view: f32) {
+    let s = sim();
+    (s.vw, s.vh, s.view) = (vw, vh, view);
+    s.fine = vec![0.; vw * vh];
+    s.img = vec![0; vw * vh];
+    touch();
+}
+#[no_mangle]
+pub extern "C" fn paper(kind: i32, scale: f32, dpr: f32) {
+    let s = sim();
+    s.paper = kind;
+    for y in 0..s.h { for x in 0..s.w { s.sheet[y * s.w + x] = sheet_at((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale, kind); } }
+    for y in 0..s.vh { for x in 0..s.vw { s.fine[y * s.vw + x] = sheet_at((x as f32 + 0.5) / dpr, (y as f32 + 0.5) / dpr, kind).x(); } }
+    touch();
+}
+/// Address of a layer, for snapshots: A, P0, P1, D0, D1, base
+#[no_mangle]
+pub extern "C" fn layer(i: i32) -> *mut F4 { let s = sim(); [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1, &mut s.base][i as usize].as_mut_ptr() }
+#[no_mangle]
+pub extern "C" fn image() -> *const u32 { sim().img.as_ptr() }
+/// Everything may have changed from outside: find the wet spans again, draw it all.
+#[no_mangle]
+pub extern "C" fn touch() {
+    let s = sim();
+    let w = s.w;
+    for x in [&mut s.a2, &mut s.p02, &mut s.p12, &mut s.v, &mut s.v2] { x.fill(F4::ZERO); }
+    for y in 0..s.h {
+        let row = y * w..(y + 1) * w;
+        let used = |x: &usize| !(s.a[y * w + x].is_zero() && s.p0[y * w + x].is_zero());
+        s.span[y] = match (0..w).find(used) { Some(l) => (l as i32, (0..w).rfind(used).unwrap() as i32 + 1), None => (i32::MAX, 0) };
+        s.dirty[y] = (0, w as i32);
+        for i in row { optics_at(s, i, par().medium == 1.); }
+    }
+}
+#[no_mangle]
+pub extern "C" fn clear(r: f32, g: f32, b: f32) {
+    let s = sim();
+    for x in [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1] { x.fill(F4::ZERO); }
+    s.base.fill(F4::new(r, g, b, 0.));
+    touch();
+}
+
+fn join(a: (i32, i32), b: (i32, i32)) -> (i32, i32) { (a.0.min(b.0), a.1.max(b.1)) }
+/// The cells of row y that the fluid can reach within a substep.
+fn reach(span: &[(i32, i32)], y: usize, w: usize) -> (usize, usize) {
+    let mut s = span[y];
+    if y > 0 { s = join(s, span[y - 1]); }
+    if y + 1 < span.len() { s = join(s, span[y + 1]); }
+    if s.0 >= s.1 { return (0, 0); }
+    ((s.0 - 2).max(0) as usize, ((s.1 + 2) as usize).min(w))
+}
+
+fn velocity(s: &mut Sim, p: &Params) {
+    let (w, h) = (s.w, s.h);
+    let gate = |v: f32, force: f32, a: F4, b: F4, na: f32, nb: f32| {
+        let (d, r, n) = if v > 0. { (a.x(), b, nb) } else { (b.x(), a, na) };
+        if d < WET || (r.x() < WET && d + force * 6. < p.pin * (1. + p.ragged * (n - 0.45)) * (1. - p.damp * r.y())) { return 0.; }
+        let v = if r.x() < WET * 8. { v * (1. - p.finger * (1. - n * n)) } else { v };
+        v.clamp(-0.24, 0.24)
+    };
+    for y in 0..h {
+        let (lo, hi) = reach(&s.span, y, w);
+        for x in lo..hi {
+            let i = y * w + x;
+            // offsets that stay on the sheet
+            let (xr, xl, yd, yu) = (if x + 1 < w { 1 } else { 0 }, if x > 0 { 1 } else { 0 }, if y + 1 < h { w } else { 0 }, if y > 0 { w } else { 0 });
+            let (c, r, u) = (s.a[i], s.a[i + xr], s.a[i + yd]);
+            let (cx, rx, ux) = (c.x(), r.x(), u.x());
+            if cx < WET && rx < WET && ux < WET { s.v2[i] = F4::ZERO; continue; }
+            let q = |j: usize| s.a[j].x();
+            let (l, d) = (q(i - xl), q(i - yu));
+            let (rr, uu) = (q(i + if x + 2 < w { 2 } else { xr }), q(i + if y + 2 < h { 2 * w } else { yd }));
+            let (ru, rd, ul) = (q(i + xr + yd), q(i + xr - yu), q(i + yd - xl));
+            let (hc, hr, hu) = (s.sheet[i], s.sheet[i + xr], s.sheet[i + yd]);
+            let pc = p.g * (cx + p.relief * hc.x()) - p.sigma * (rx + l + ux + d - 4. * cx);
+            let pr = p.g * (rx + p.relief * hr.x()) - p.sigma * (rr + cx + ru + rd - 4. * rx);
+            let pu = p.g * (ux + p.relief * hu.x()) - p.sigma * (uu + cx + ru + ul - 4. * ux);
+            let v = s.v[i];
+            let lap = s.v[i + xr] + s.v[i - xl] + s.v[i + yd] + s.v[i - yu] - v * 4.;
+            let (fx, fy) = (v.z(), v.w());
+            let force = if fx == 0. && fy == 0. { 0. } else { (fx * fx + fy * fy).sqrt() };
+            let one = |v: f32, lap: f32, hf: f32, dp: f32, db: f32, f: f32, t: f32|
+                (v + p.visc * lap + dp + t + p.mar_b * db / (hf + 0.15) + f / (hf + 0.2))
+                    / (1. + 3. * p.mu / (hf * hf + 0.002) + (hf * (6.5 * p.g + 52. * p.sigma) - 1.).max(0.));
+            let nx = if xr == 0 { 0. } else { one(v.x(), lap.x(), 0.5 * (cx + rx), pc - pr, c.z() - r.z(), fx, p.tilt_x) };
+            let ny = if yd == 0 { 0. } else { one(v.y(), lap.y(), 0.5 * (cx + ux), pc - pu, c.z() - u.z(), fy, p.tilt_y) };
+            s.v2[i] = F4::new(gate(nx, force, c, r, hc.y(), hr.y()), gate(ny, force, c, u, hc.y(), hu.y()), fx * 0.93, fy * 0.93);
+        }
+    }
+    core::mem::swap(&mut s.v, &mut s.v2);
+}
+
+/// See shaders.js: one limiter for all channels.
+#[inline(always)]
+fn lean(e: F4, back: F4, sum: F4) -> f32 {
+    let r = back.signed(e) / (e.abs() + 1e-7);
+    let f = (r * 2.).max(F4::ZERO).max(e.abs().below(sum * 0.02 + 1e-6));
+    f.x().min(f.y()).min(f.z().min(f.w())).min(1.)
+}
+/// Flux across the face between cells l and r; ll and rr lie behind them.
+#[inline(always)]
+fn flux(s: &Sim, p: &Params, ll: usize, l: usize, r: usize, rr: usize, v: f32) -> [F4; 3] {
+    let (al, ar) = (s.a[l], s.a[r]);
+    let low = al.x().min(ar.x());
+    if v == 0. && low < WET && (p.cap_d == 0. || al.y() == ar.y()) { return [F4::ZERO; 3]; }
+    let mv = if low > WET { (p.mar * (al.z() - ar.z())).clamp(-0.2, 0.2) } else { 0. };
+    let t = (v + mv).clamp(-0.24, 0.24);
+    let (d, e, u, sg) = if t > 0. { (l, r, ll, 1.) } else { (r, l, rr, -1.) };
+    let cond = 0.15 + 0.85 * (s.sheet[l].z() + s.sheet[r].z());
+    let k = if low > WET { p.diff * low * cond * sg } else { 0. };
+    let (id, ie, iu, wt) = (s.inv[d], s.inv[e], s.inv[u], s.a[d].x().max(1e-4) * t);
+    let (c0, c1, r0, r1) = (s.p0[d] * id, s.p1[d] * id, s.p0[e] * ie, s.p1[e] * ie);
+    let (e0, e1) = (r0 - c0, r1 - c1);
+    let h = 0.5 * (1. - t.abs()) * lean(e0, c0 - s.p0[u] * iu, c0 + r0).min(lean(e1, c1 - s.p1[u] * iu, c1 + r1)) * wt - k;
+    let ad = s.a[d];
+    [F4::new((if v > 0. { al.x() } else { ar.x() }) * v, p.cap_d * (al.y() - ar.y()) * cond, ad.z() * t, ad.w() * t), c0 * wt + e0 * h, c1 * wt + e1 * h]
+}
+
+fn transport(s: &mut Sim, p: &Params) {
+    let (w, h) = (s.w, s.h);
+    for y in 0..h {
+        let (lo, hi) = reach(&s.span, y, w);
+        for i in y * w + lo.saturating_sub(2)..y * w + (hi + 2).min(w) { s.inv[i] = 1. / s.a[i].x().max(1e-4); }
+    }
+    let mut above = core::mem::take(&mut s.f0);
+    above.fill([F4::ZERO; 3]);
+    for y in 0..h {
+        let (lo, hi) = reach(&s.span, y, w);
+        let (yd, yu) = (if y + 1 < h { w } else { 0 }, if y > 0 { w } else { 0 });
+        let mut left = [F4::ZERO; 3];
+        let mut wet = (i32::MAX, 0);
+        for x in lo..hi {
+            let i = y * w + x;
+            let v = s.v[i];
+            let xr = if x + 1 < w { 1 } else { 0 };
+            let (right, down);
+            let a = s.a[i];
+            if a.is_zero() && s.a[i + xr].is_zero() && s.a[i + yd].is_zero() { right = [F4::ZERO; 3]; down = [F4::ZERO; 3]; } else {
+                right = if xr == 0 { [F4::ZERO; 3] } else { flux(s, p, i - (x > 0) as usize, i, i + 1, i + if x + 2 < w { 2 } else { 1 }, v.x()) };
+                down = if yd == 0 { [F4::ZERO; 3] } else { flux(s, p, i - yu, i, i + w, i + if y + 2 < h { 2 * w } else { w }, v.y()) };
+            }
+            let up = above[x];
+            let na = (a + left[0] - right[0] + up[0] - down[0]).max(F4::ZERO);
+            s.a2[i] = na;
+            s.p02[i] = (s.p0[i] + left[1] - right[1] + up[1] - down[1]).max(F4::ZERO);
+            s.p12[i] = (s.p1[i] + left[2] - right[2] + up[2] - down[2]).max(F4::ZERO);
+            left = right;
+            above[x] = down;
+            if !na.is_zero() { wet = (wet.0.min(x as i32), x as i32 + 1); }
+        }
+        s.dirty[y] = join(s.dirty[y], wet);
+        s.span[y] = join(s.span[y], wet);
+    }
+    s.f0 = above;
+    core::mem::swap(&mut s.a, &mut s.a2);
+    core::mem::swap(&mut s.p0, &mut s.p02);
+    core::mem::swap(&mut s.p1, &mut s.p12);
+}
+fn edges(s: &mut Sim) {
+    let (w, h, ew, eh) = (s.w, s.h, s.ew, s.eh);
+    let g: [f32; 9] = core::array::from_fn(|i| { let d = i as f32 - 4.; (-d * d / 7.).exp() });
+    let sum: f32 = g.iter().sum();
+    let (sx, sy) = (w as f32 / ew as f32, h as f32 / eh as f32);
+    for y in 0..eh {
+        let gy = ((y as f32 + 0.5) * sy) as usize * w;
+        let mut row = [0f32; 4096];
+        for x in 0..ew { row[x + 4] = (s.a[gy + ((x as f32 + 0.5) * sx) as usize].x() >= WET) as u32 as f32; }
+        for i in 0..4 { row[i] = row[4]; row[ew + 4 + i] = row[ew + 3]; }
+        for x in 0..ew { s.edge2[y * ew + x] = (0..9).map(|k| row[x + k] * g[k]).sum::<f32>() / sum; }
+    }
+    for y in 0..eh { for x in 0..ew {
+        s.edge[y * ew + x] = (0..9).map(|k| s.edge2[(y + k).saturating_sub(4).min(eh - 1) * ew + x] * g[k]).sum::<f32>() / sum;
+    } }
+}
+
+fn react(s: &mut Sim, p: &Params) {
+    let (w, h, k) = (s.w, s.h, p.k);
+    let (sx, sy) = (s.ew as f32 / w as f32, s.eh as f32 / h as f32);
+    for y in 0..h {
+        let (lo, hi) = reach(&s.span, y, w);
+        let ey = ((y as f32 + 0.5) * sy - 0.5).clamp(0., s.eh as f32 - 1.);
+        let (e0, ty) = (ey as usize * s.ew, ey.fract());
+        let e1 = if ey as usize + 1 < s.eh { e0 + s.ew } else { e0 };
+        for x in lo..hi {
+            let i = y * w + x;
+            let (mut p0, mut p1) = (s.p0[i], s.p1[i]);
+            if s.a[i].is_zero() && p0.is_zero() { continue; }
+            let (mut ax, mut ay, mut az, mut aw) = (s.a[i].x(), s.a[i].y(), s.a[i].z(), s.a[i].w());
+            let hs = s.sheet[i];
+            let edge = if ax > 0. {
+                let ex = ((x as f32 + 0.5) * sx - 0.5).clamp(0., s.ew as f32 - 1.);
+                let (j, tx) = (ex as usize, ex.fract());
+                let j1 = (j + 1).min(s.ew - 1);
+                let m = |r: usize| s.edge[r + j] * (1. - tx) + s.edge[r + j1] * tx;
+                1. - (m(e0) * (1. - ty) + m(e1) * ty)
+            } else { 0. };
+            let soak = ax.min(p.absorb * k * ax / (ax + 0.05) * (1. - ay).max(0.) * (0.6 + 0.8 * hs.z()));
+            ax -= soak;
+            ay = (ay + soak * 1.6).min(1.);
+            ax = (ax - p.evap * k * (1. + p.evap_edge * edge * edge * edge) * ax / (ax + 0.05) - p.dry * (0.004 + 0.03 * ax)).max(0.);
+            ay = (ay * (1. - p.evap_s * k - p.dry * 0.06) - 0.00005 * k).max(0.);
+            if ax < 0.0015 { ax = 0.; }
+            az *= 1. - p.b_decay * k;
+            if ax < WET { az *= 0.9; aw *= 0.9; if az + aw < 1e-6 { az = 0.; aw = 0.; } }
+            if p.nucleate > 0. && ax > 0.15 && aw > 0. {
+                let (cx, cy) = ((x as f32 / 9.).floor(), (y as f32 / 9.).floor());
+                if hash(cx + p.seed * 17.3, cy + p.seed * 17.3) < p.nucleate * k * (aw / ax).min(1.) {
+                    let n = |o: f32| hash(cx + p.seed + o, cy + p.seed + o);
+                    let (dx, dy) = (x as f32 - (cx + 0.25 + 0.5 * n(3.)) * 9., y as f32 - (cy + 0.25 + 0.5 * n(8.)) * 9.);
+                    let r = 0.8 + 2.6 * n(5.).powi(3);
+                    if dx * dx + dy * dy < r * r { az += 3.2; aw *= 0.3; }
+                }
+            }
+            let (mut d0, mut d1) = (s.d0[i], s.d1[i]);
+            let gran = p1.w() / p0.w().max(1e-5);
+            let valley = 1. - hs.x();
+            let mix = |b: f32| 1. + (b - 1.) * gran;
+            let dry_now = 1. - smooth(0., 0.045, ax);
+            let dn = (p.settle * k * mix(0.35 + 1.3 * valley) + dry_now * 0.22 * k).clamp(0., 1.);
+            let up = (p.lift * k * ax / (ax + 0.08) * mix(0.5 + hs.x())).clamp(0., 1.) * (1. - dry_now);
+            let (m0, m1) = (p0 * dn - d0 * up, p1 * dn - d1 * up);
+            p0 -= m0; p1 -= m1; d0 += m0; d1 += m1;
+            if ax == 0. && p0.w() < 1e-5 { d0 += p0; d1 += p1; p0 = F4::ZERO; p1 = F4::ZERO; }
+            if p.lag > 0. && ax > 0.08 {
+                let c = p.lag * k * smooth(0.5, 0.95, p0.w() / (ax + 1e-4));
+                d0 = d0.mix(p0 * (0.9 / ax), c);
+                d1 = d1.mix(p1 * (0.9 / ax), c);
+            }
+            if x.min(y).min(w - 1 - x).min(h - 1 - y) < 2 { ax *= 0.7; az *= 0.7; aw *= 0.7; p0 = p0 * 0.7; p1 = p1 * 0.7; }
+            s.a[i] = F4::new(ax, ay, az, aw);
+            (s.p0[i], s.p1[i], s.d0[i], s.d1[i]) = (p0.max(F4::ZERO), p1.max(F4::ZERO), d0.max(F4::ZERO), d1.max(F4::ZERO));
+        }
+    }
+    // let go of what dried; the spare buffers must be empty there too
+    for y in 0..h {
+        let (lo, hi) = s.span[y];
+        if lo >= hi { continue; }
+        let used = |x: &i32| { let i = y * w + *x as usize; !(s.a[i].is_zero() && s.p0[i].is_zero()) };
+        let now = match (lo..hi).find(used) { Some(l) => (l, (lo..hi).rfind(used).unwrap() + 1), None => (hi, hi) };
+        for x in (lo..now.0).chain(now.1..hi) {
+            let i = y * w + x as usize;
+            for q in [&mut s.a2, &mut s.p02, &mut s.p12, &mut s.v, &mut s.v2] { q[i] = F4::ZERO; }
+        }
+        s.span[y] = if now.0 < now.1 { now } else { (i32::MAX, 0) };
+    }
+}
+
+/// One tick: n substeps of flow, then the slow exchange with the sheet.
+#[no_mangle]
+pub extern "C" fn step(n: i32) {
+    let (s, p) = (sim(), par());
+    edges(s);
+    for _ in 0..n { velocity(s, p); transport(s, p); }
+    react(s, p);
+}
+
+#[no_mangle]
+pub extern "C" fn stamp() {
+    let (s, p) = (sim(), par());
+    let (w, h, n) = (s.w, s.h, p.count as usize);
+    let (acrylic, water, air) = (p.medium == 1., p.medium == 0., p.tool == 1.);
+    let (kk, ss) = (F4::new(p.ink_k[0], p.ink_k[1], p.ink_k[2], p.ink_k[3]) * p.load, F4::new(p.ink_s[0], p.ink_s[1], p.ink_s[2], p.ink_s[3]) * p.load);
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, 0f32, 0f32);
+    for i in 0..n { let (g, r) = (p.seg[i], p.sr[i][0] * 1.2 + 2.);
+        x0 = x0.min(g[0].min(g[2]) - r); y0 = y0.min(g[1].min(g[3]) - r); x1 = x1.max(g[0].max(g[2]) + r); y1 = y1.max(g[1].max(g[3]) + r); }
+    let (x0, y0, x1, y1) = (x0.max(0.) as usize, y0.max(0.) as usize, (x1.max(0.) as usize).min(w), (y1.max(0.) as usize).min(h));
+    for y in y0..y1 {
+        let mut hit_span = (i32::MAX, 0);
+        for x in x0..x1 {
+            let i = y * w + x;
+            let hs = s.sheet[i];
+            let (mut e, mut cov, mut px, mut py) = (0f32, 0f32, 0f32, 0f32);
+            let ax = s.a[i].x();
+            for j in 0..n {
+                let (g, q) = (p.seg[j], p.sr[j]);
+                let (dx, dy) = (g[2] - g[0], g[3] - g[1]);
+                let len = (dx * dx + dy * dy).sqrt();
+                let (ux, uy) = if len > 1e-3 { (dx / len, dy / len) } else { (1., 0.) };
+                let (qx, qy) = (x as f32 + 0.5 - g[0], y as f32 + 0.5 - g[1]);
+                let r = q[0] * if acrylic { 1. } else { 1. + 0.16 * (hs.y() - 0.5) + 0.1 * (hs.x() - 0.5) };
+                let (t, side) = (qx * ux + qy * uy, qy * ux - qx * uy);
+                let c = t.clamp(0., len);
+                let dist = ((qx - ux * c).powi(2) + (qy - uy * c).powi(2)).sqrt();
+                if dist > r { continue; }
+                let soft = 1. - smooth(if air { 0. } else { r - 1.6 }, r, dist);
+                let ch = (r * r - side * side).max(0.01).sqrt();
+                let ends = if acrylic { 0 } else { (q[2] + 0.5) as i32 };
+                let a = if ends & 1 == 1 { t - ch } else { (t - ch).max(0.) };
+                let b = if ends & 2 == 2 { t + ch } else { (t + ch).min(len) };
+                let mut hit = if acrylic { q[2] } else {
+                    let tip = ((x as f32 + 0.5 - g[2]).powi(2) + (y as f32 + 0.5 - g[3]).powi(2)).sqrt();
+                    (b - a).max(0.) / (2. * ch) + q[1] * (1. - smooth(r * 0.55, r, tip))
+                };
+                if water && !air && q[3] > 0.06 {
+                    let br = 0.65 * hs.x() + 0.35 * noise(side * 0.9 + p.seed, t * 0.03 + p.seed);
+                    hit *= smooth(q[3] - 0.38, q[3] - 0.14, br + ax * 2.);
+                }
+                e += hit * soft; cov = cov.max(soft);
+                if len > 0.01 { px += dx * soft; py += dy * soft; }
+            }
+            if cov == 0. { continue; }
+            if air || water {
+                let (lim, k) = if air { (0.075, 0.009) } else { (0.018, 0.0016) };
+                let cap = |x: f32, y: f32, l: f32| { let m = (x * x + y * y).sqrt(); if m > l { (x * l / m, y * l / m) } else { (x, y) } };
+                let (fx, fy) = cap(px * k, py * k, lim);
+                let g = if air { 0.7 + 0.6 * hs.w() } else { 1. };
+                let v = s.v[i];
+                let (fx, fy) = cap(v.z() + fx * g, v.w() + fy * g, lim * 1.6);
+                if ax > 0. || !air { s.v[i] = F4::new(v.x(), v.y(), fx, fy); }
+            }
+            if air { continue; }
+            let a = s.a[i];
+            let (mut az, mut ay, mut aw, mut nx) = (a.z(), a.y(), a.w(), ax);
+            if acrylic {
+                let w1 = (ax + p.water * e).min(4.);
+                if p.load > 0. {
+                    let m = if e > 1e-5 { (cov * 0.5).min(1.) } else { 0. };
+                    s.p0[i] = s.p0[i].mix(kk * w1, m); s.p1[i] = s.p1[i].mix(ss * w1, m);
+                    aw += (p.surf * w1 - aw) * m; nx = w1;
+                } else if ax > 0.05 && hash(((x as f32 + 0.5) / 3.).floor() + p.seed, ((y as f32 + 0.5) / 3.).floor() + p.seed) > 0.985 { az += 2.6 * cov; }
+            } else {
+                let dw = p.water * e * (1. - ax / if water { 1.5 } else { 2.2 }).max(0.);
+                nx += dw;
+                ay = if water { (ay + dw * 0.5).min(1.) } else { 0. };
+                let c = if water { p.water * e } else { dw };
+                s.p0[i] += kk * c; s.p1[i] += ss * c;
+                az += (az.max(p.surf) - az) * (e * 2.).min(1.);
+            }
+            s.a[i] = F4::new(nx, ay, az, aw);
+            hit_span = (hit_span.0.min(x as i32), x as i32 + 1);
+        }
+        s.span[y] = join(s.span[y], hit_span);
+        s.dirty[y] = join(s.dirty[y], hit_span);
+    }
+}
+
+fn km(k: F4, sc: F4) -> (F4, F4) {
+    let sc = sc.max(F4::all(1e-4));
+    let a = k.max(F4::all(1e-6)) / sc + 1.;
+    let b = (a * a - 1.).sqrt();
+    let e = (b * sc).min(F4::all(18.)).exp();
+    let i = F4::all(1.) / e;
+    let (sh, ch) = ((e - i) * 0.5, (e + i) * 0.5);
+    let c = F4::all(1.) / (a * sh + b * ch);
+    (sh * c, b * c)
+}
+fn with_w(v: F4, w: f32) -> F4 { F4::new(v.x(), v.y(), v.z(), w) }
+#[inline(always)]
+fn optics_at(s: &mut Sim, i: usize, layered: bool) {
+    let a = s.a[i];
+    let (r, t);
+    if s.p0[i].is_zero() && s.d0[i].is_zero() { r = F4::ZERO; t = F4::all(1.); }
+    else if layered {
+        let ((r1, t1), (r2, t2)) = (km(s.p0[i], s.p1[i]), km(s.d0[i], s.d1[i]));
+        let m = F4::all(1.) / (F4::all(1.) - r1 * r2);
+        r = r1 + t1 * t1 * r2 * m; t = t1 * t2 * m;
+    } else { (r, t) = km(s.p0[i] + s.d0[i], s.p1[i] + s.d1[i]); }
+    s.r[i] = with_w(r, a.x());
+    s.t[i] = with_w(t, a.y());
+}
+/// Dry everything in place: it becomes the ground for the next medium.
+#[no_mangle]
+pub extern "C" fn bake() {
+    let s = sim();
+    let layered = par().medium == 1.;
+    for i in 0..s.w * s.h {
+        if s.p0[i].is_zero() && s.d0[i].is_zero() && s.a[i].is_zero() { continue; }
+        optics_at(s, i, layered);
+        let (r, t, b) = (s.r[i], s.t[i], s.base[i]);
+        s.base[i] = with_w(r + t * t * b / (F4::all(1.) - b * r), b.w() + if layered { r.w() * 0.6 } else { 0. });
+        for x in [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1] { x[i] = F4::ZERO; }
+    }
+    touch();
+}
+
+/// Draws what changed and packs the pixel rows it touched into `top << 16 | bottom`.
+#[no_mangle]
+pub extern "C" fn draw() -> u32 {
+    let (s, layered) = (sim(), par().medium == 1.);
+    let (w, h) = (s.w, s.h);
+    for y in 0..h { let (lo, hi) = s.dirty[y]; for x in lo.min(hi)..hi { optics_at(s, y * w + x as usize, layered); } }
+    let film = |x: f32, y: f32| { // bilinear film height
+        let (x, y) = (x.clamp(0., w as f32 - 1.001), y.clamp(0., h as f32 - 1.001));
+        let (i, tx, ty) = (y as usize * w + x as usize, x.fract(), y.fract());
+        let q = |j: usize| s.r[j].w() + s.base[j].w();
+        let (a, b) = (q(i) + (q(i + 1) - q(i)) * tx, q(i + w) + (q(i + w + 1) - q(i + w)) * tx);
+        a + (b - a) * ty
+    };
+    let (tooth, body) = ([0.17, 0.10, 0.05][s.paper as usize], if layered { 7. } else { 3. });
+    let (lx, ly, lz) = { let m = (0.5f32 * 0.5 + 0.62 * 0.62 + 0.95 * 0.95).sqrt(); (-0.5 / m, -0.62 / m, 0.95 / m) };
+    let (hx, hy, hz) = { let m = (lx * lx + ly * ly + (lz + 1.) * (lz + 1.)).sqrt(); (lx / m, ly / m, (lz + 1.) / m) };
+    let (mut top, mut bottom) = (s.vh, 0);
+    for py in 0..s.vh {
+        let gy = (py as f32 + 0.5) * s.view - 0.5;
+        let near = (gy.max(0.) as usize).min(h - 1);
+        let mut d = (i32::MAX, 0);
+        for r in near.saturating_sub(3)..(near + 5).min(h) { d = join(d, s.dirty[r]); }
+        if d.0 >= d.1 { continue; }
+        (top, bottom) = (top.min(py), py + 1);
+        let (px0, px1) = ((((d.0 - 4) as f32 / s.view).max(0.)) as usize, (((d.1 + 5) as f32 / s.view) as usize).min(s.vw));
+        let iy = ((gy + 0.5).max(1.) as usize).min(h - 2);
+        let ty = (gy - iy as f32).clamp(-0.5, 0.5);
+        let wy = [0.5 * (0.5 - ty) * (0.5 - ty), 0.75 - ty * ty, 0.5 * (0.5 + ty) * (0.5 + ty)];
+        let (fu, fd) = (if py > 0 { s.vw } else { 0 }, if py + 1 < s.vh { s.vw } else { 0 });
+        for px in px0..px1 {
+            let gx = (px as f32 + 0.5) * s.view - 0.5;
+            // quadratic B-spline over the nearest 3x3 cells
+            let cx = ((gx + 0.5).max(1.) as usize).min(w - 2);
+            let (i, tx) = ((iy - 1) * w + cx - 1, (gx - cx as f32).clamp(-0.5, 0.5));
+            let wx = [0.5 * (0.5 - tx) * (0.5 - tx), 0.75 - tx * tx, 0.5 * (0.5 + tx) * (0.5 + tx)];
+            let tap = |q: &Vec<F4>| { let line = |j: usize| q[j] * wx[0] + q[j + 1] * wx[1] + q[j + 2] * wx[2]; line(i) * wy[0] + line(i + w) * wy[1] + line(i + 2 * w) * wy[2] };
+            let (r, t, base) = (tap(&s.r), tap(&s.t), tap(&s.base));
+            let (film_w, bw) = (r.w(), base.w());
+            let all = film_w + bw;
+            let j = py * s.vw + px;
+            let fine = &s.fine;
+            let fill = if all > 0. { (-all * body).exp() } else { 1. } * tooth;
+            let mut nx = -(fine[(j + 1).min(fine.len() - 1)] - fine[j.saturating_sub(1)]) * fill;
+            let mut ny = -(fine[j + fd] - fine[j - fu]) * fill;
+            let mut occ = 0f32;
+            if all > 0.004 {
+                let g = if layered { 0.52 } else if s.paper == 0 { 0.5 } else { 0.7 };
+                nx -= (film(gx + 1.2, gy) - film(gx - 1.2, gy)) * g;
+                ny -= (film(gx, gy + 1.2) - film(gx, gy - 1.2)) * g;
+                if all > 0.02 && (layered || bw > 0.) {
+                    for k in 1..=5 { let q = (k * k) as f32 * 0.4 + 0.6; occ = occ.max((film(gx - 0.76 * q, gy - 0.94 * q) - all) * 0.55 / q - 0.12); }
+                }
+            }
+            let m = 1. / (nx * nx + ny * ny + 1.).sqrt();
+            let (nx, ny, nz) = (nx * m, ny * m, m);
+            let shade = (nx * lx + ny * ly + nz * lz).max(0.) / lz;
+            let sub = base * if s.paper == 0 { 1. - 0.07 * t.w() } else { 1. };
+            let mut c = (r + t * t * sub / (F4::all(1.) - sub * r)) * (1. + (shade - 1.) * 0.85);
+            c = c * (1. - (occ * if layered { 1.6 } else { 0.6 }).clamp(0., 0.45));
+            let shine = smooth(0.01, 0.12, film_w).max(smooth(0.02, 0.2, bw) * 0.6);
+            if shine > 0. {
+                let q = (nx * hx + ny * hy + nz * hz).max(0.);
+                let q = q * q; let q = q * q; let q = q * q; let q8 = q; let q = q * q; let q = q * q; let q = q * q; // ^64, then ^72
+                let sky = smooth(0.05, 0.5, (nx * -0.6 + ny * -0.8) * 2. * nz) * if layered { 0.13 } else { 0.07 };
+                c = c + F4::all(shine * (q * q8 * if layered { 0.5 } else { 0.35 } + sky));
+            }
+            let c = c.max(F4::ZERO).min(F4::all(1.)).sqrt() * 4096.;
+            let n = hash(px as f32, py as f32);
+            let b = |v: f32| (s.lut[v as usize] + n) as u32;
+            s.img[j] = b(c.x()).min(255) | b(c.y()).min(255) << 8 | b(c.z()).min(255) << 16 | 0xff000000;
+        }
+    }
+    s.dirty.fill((i32::MAX, 0));
+    if top >= bottom { 0 } else { (top << 16 | bottom) as u32 }
+}
