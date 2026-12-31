@@ -1,9 +1,9 @@
 # Pigment
 
 A blank sheet that behaves like one: watercolor, poured acrylic and alcohol ink, simulated in the browser.
-No framework, no build for the page. Serve the folder with any static server.
+No framework, no build for the page. Serve the folder with `python3 serve.py` or any static server.
 
-Bring the pointer to a corner (on touch, tap the corner; with a keyboard, press Tab).
+Bring the pointer to a corner. On touch, press in the corner, slide to a control and lift; or tap the corner, then tap controls. With a keyboard, press Tab.
 Bottom left: colors. Bottom right: tools, size, tilt. Top right: undo, dry, export, dark sheet, new sheet, renderer.
 
 | Key | | Key | |

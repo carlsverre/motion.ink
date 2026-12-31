@@ -24,7 +24,8 @@ nav.open,nav:focus-within{opacity:1;visibility:visible}
 #colors{left:env(safe-area-inset-left);bottom:env(safe-area-inset-bottom)}
 #tools{right:env(safe-area-inset-right);bottom:env(safe-area-inset-bottom)}
 #utils{right:env(safe-area-inset-right);top:env(safe-area-inset-top)}
-nav>*{position:absolute;left:var(--x);top:var(--y);width:36px;height:36px;margin:-18px;padding:0;border:0;border-radius:50%;background:var(--sheet);color:var(--ink);box-shadow:0 0 0 1px var(--line);cursor:pointer;display:grid;place-items:center}
+nav>*{position:absolute;left:var(--x);top:var(--y);width:36px;height:36px;margin:-18px;padding:0;border:0;border-radius:50%;background:var(--sheet);color:var(--ink);box-shadow:0 0 0 1px var(--line);cursor:pointer;display:grid;place-items:center;touch-action:none;transition:transform .12s}
+nav>.hot{transform:scale(1.45);z-index:1;box-shadow:0 0 0 2px var(--ink)}
 nav>:hover{box-shadow:0 0 0 1px var(--ink)}
 nav>[aria-checked=true],nav>[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}
 nav>:focus-visible,#mix:focus-within{outline:2px solid var(--ink);outline-offset:4px}

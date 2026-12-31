@@ -90,7 +90,8 @@ const sizeKey=()=>state.air?'air':state.medium;
 const CORNER={colors:[1,-1],tools:[-1,-1],utils:[-1,1]};
 function arc(nav,items,radius){ const [sx,sy]=CORNER[nav.id], n=items.length, pad=Math.asin(26/radius);
   items.forEach((el,i)=>{ const a=n===1?Math.PI/4:pad+(Math.PI/2-2*pad)*i/(n-1); el.style.setProperty('--x',sx*Math.cos(a)*radius+'px'); el.style.setProperty('--y',sy*Math.sin(a)*radius+'px'); nav.append(el); }); }
-function button(html,label,fn,attrs={}){ const b=document.createElement('button'); b.innerHTML=html; b.title=label; b.setAttribute('aria-label',label); for(const k in attrs) b.setAttribute(k,attrs[k]); b.onclick=fn; return b; }
+const name=(el,label)=>{ el.setAttribute('aria-label',label); if(matchMedia('(hover:hover)').matches) el.title=label; }; // no tooltips on touch
+function button(html,label,fn,attrs={}){ const b=document.createElement('button'); b.innerHTML=html; name(b,label); for(const k in attrs) b.setAttribute(k,attrs[k]); b.onclick=fn; return b; }
 
 function next(){ deal(); state.pick[state.medium]='cup'; state.air=false; colors(); tools(); }
 function colors(){
@@ -100,7 +101,7 @@ function colors(){
   const n=state.combo, cup=pick(icon('cup'),`${{watercolor:'New color with every stroke',acrylic:'Layered cup',ink:'New color with every drop'}[m]}: Sanzo Wada no. ${n.id}. Again for another combination (c)`,'cup');
   cup.onclick=()=>state.pick[m]==='cup'&&!state.air?next():(state.pick[m]='cup',state.air=false,colors(),tools());
   const inner=[cup,pick(icon('drop'),{watercolor:'Clean water',acrylic:'Silicone, opens cells',ink:'Clear alcohol'}[m],'clear')];
-  const mix=document.createElement('label'), hex=state.custom[m]; mix.id='mix'; mix.title='Mix a color'; 
+  const mix=document.createElement('label'), hex=state.custom[m]; mix.id='mix'; if(matchMedia('(hover:hover)').matches) mix.title='Mix a color';
   mix.innerHTML=(hex?`<i style="background:${hex}"></i>`:icon('plus'))+`<input type="color" aria-label="Mix a color" value="${hex??'#7f9fd0'}">`;
   if(state.pick[m]==='custom'&&!state.air) mix.setAttribute('aria-pressed',true);
   mix.lastChild.oninput=e=>{ state.custom[m]=e.target.value; state.pick[m]='custom'; state.air=false; }; mix.lastChild.onchange=()=>{colors();tools()};
@@ -132,14 +133,39 @@ function undo(){ if(sim.undo()) wake(); }
 function clear(){ if(sim.blank) return; sim.mark(); sim.clear(); sim.suit(state.medium); wake(); }
 function save(){ sim.draw(); sim.canvas.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='pigment.png'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1e4); }); }
 
-// Controls appear when an idle pointer comes near their corner; for a finger or pen, a tap in the corner opens them and a tap on the sheet closes them.
-const reach=(n,x,y)=>Math.hypot(n.id==='colors'?x:innerWidth-x, n.id==='utils'?y:innerHeight-y);
+// Controls appear when an idle mouse comes near their corner. Fingers and pens: see swipe below.
+const reach=(n,x,y)=>{ const b=n.getBoundingClientRect(); return Math.hypot(b.x-x,b.y-y); };
 const show=f=>{ navs.forEach(n=>n.classList.toggle('open',f(n))); stage.classList.toggle('menu',navs.some(n=>n.classList.contains('open'))); };
 addEventListener('pointermove',e=>{ if(e.pointerType!=='mouse'||e.buttons||strokes.size) return; show(n=>reach(n,e.clientX,e.clientY)<(n.classList.contains('open')?265:135)); });
 root.addEventListener('pointerleave',e=>{ if(e.pointerType!=='mouse') return; /* a lifted finger or pen leaves too */ show(()=>false); aim(null); });
 
+// Finger or pen: press in a corner, slide to a control and lift to pick it. A plain tap in the corner leaves the menu open
+// for tapping; a tap on the sheet closes it.
+let swipe=null;
+function hot(el){ if(swipe.hot===el) return; swipe.hot?.classList.remove('hot'); swipe.hot=el; el?.classList.add('hot'); }
+function under(nav,x,y){ let best=null, d=34; for(const el of nav.children){ const b=el.getBoundingClientRect(), l=Math.hypot(b.x+b.width/2-x,b.y+b.height/2-y); if(l<d){ d=l; best=el; } } return best; }
+function press(e){                              // true when the press belongs to a menu
+  if(e.pointerType==='mouse') return false; if(swipe) return true;
+  const x=e.clientX, y=e.clientY, open=navs.find(n=>n.classList.contains('open')), near=navs.find(n=>reach(n,x,y)<96), el=open&&under(open,x,y);
+  if(strokes.size||!open&&!near) return false;
+  document.activeElement?.blur();
+  if(el||near&&near!==open){ swipe={id:e.pointerId,nav:el?open:near,x,y,fresh:!el,moved:false,hot:null}; show(n=>n===swipe.nav); if(el) hot(el); }
+  else show(()=>false);
+  aim(null); return true;
+}
+addEventListener('pointermove',e=>{ if(e.pointerId!==swipe?.id) return;
+  if(!swipe.moved&&Math.hypot(e.clientX-swipe.x,e.clientY-swipe.y)<12) return; swipe.moved=true; hot(under(swipe.nav,e.clientX,e.clientY)); });
+addEventListener('pointerup',e=>{ if(e.pointerId!==swipe?.id) return; const {hot:el,fresh}=swipe; hot(null); swipe=null; if(!el) return;
+  if(el.id==='tilt') return;                    // stays open, to be dragged
+  if(el.id==='mix'){ el.lastChild.click(); return; }
+  el.click(); if(fresh) show(()=>false); });
+addEventListener('pointercancel',e=>{ if(e.pointerId===swipe?.id){ hot(null); swipe=null; } });
+navs.forEach(n=>{ const own=e=>e.target.closest('#mix,#tilt');  // these two take their touches themselves
+  n.addEventListener('pointerdown',e=>{ if(!own(e)) press(e); });
+  n.addEventListener('touchstart',e=>{ if(!own(e)) e.preventDefault(); },{passive:false}); });
+
 // Tilt puck
-const pad=document.createElement('div'); pad.id='tilt'; pad.innerHTML='<b></b>'; pad.tabIndex=0; pad.title='Tilt the sheet: drag, arrow keys, 0 to level';
+const pad=document.createElement('div'); pad.id='tilt'; pad.innerHTML='<b></b>'; pad.tabIndex=0; if(matchMedia('(hover:hover)').matches) pad.title='Tilt the sheet: drag, arrow keys, 0 to level';
 pad.setAttribute('role','slider'); pad.setAttribute('aria-label','Tilt of the sheet'); pad.setAttribute('aria-valuenow',0);
 function setTilt(x,y){ const l=Math.hypot(x,y); if(l>1){x/=l;y/=l} sim.tilt=[x,y]; pad.firstChild.style.transform=`translate(${x*12}px,${y*12}px)`;
   pad.setAttribute('aria-valuenow',Math.round(Math.min(l,1)*100)); pad.setAttribute('aria-valuetext',l<.05?'level':`${Math.round(x*100)} right, ${Math.round(y*100)} down`); wake(); }
@@ -171,17 +197,16 @@ const radius=()=>{ const s=state.size[sizeKey()]; return state.air?26+s*70:state
 
 const strokes=new Map();
 stage.addEventListener('pointerdown',e=>{ if(e.button>0) return;
-  const x=e.clientX, y=e.clientY;
-  if(e.pointerType!=='mouse'){ const c=navs.find(n=>reach(n,x,y)<76), was=navs.some(n=>n.classList.contains('open')); if(c||was){ document.activeElement?.blur(); show(n=>n===c&&!n.classList.contains('open')); return; } }
+  if(press(e)) return; const x=e.clientX, y=e.clientY;
   show(()=>false); document.activeElement?.blur(); stage.setPointerCapture(e.pointerId);
   if(!strokes.size) sim.mark(); if(!state.air) sim.begin(state.medium); if(state.medium!=='acrylic') cupAt++;
   aim(e); if(e.pointerType==='touch'&&[...strokes.values()].some(s=>s.pen)) return; // a palm next to the pen
   strokes.set(e.pointerId,{pts:[],x,y,p:e.pressure||.5,run:0,speed:0,wait:6,pen:e.pointerType==='pen'}); wake(); });
-stage.addEventListener('pointermove',e=>{ aim(e); const s=strokes.get(e.pointerId); if(!s) return;
+stage.addEventListener('pointermove',e=>{ if(swipe) return; aim(e); const s=strokes.get(e.pointerId); if(!s) return;
   const ev=e.getCoalescedEvents?.()??[]; for(const c of ev.length?ev:[e]) s.pts.push([c.clientX,c.clientY,c.pressure||.5]); });
 const end=e=>{ const s=strokes.get(e.pointerId); if(s) s.done=true; if(e.pointerType==='touch') at=null; };
 stage.addEventListener('pointerup',end); stage.addEventListener('pointercancel',end);
-stage.addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('contextmenu',e=>e.preventDefault());
 stage.addEventListener('touchstart',e=>e.preventDefault(),{passive:false}); // iOS: no selection or magnifier while holding; pointer events still come
 function aim(e=at){ at=e; const r=radius(), off=!e||e.pointerType==='touch'||pouring()||stage.classList.contains('menu'); drawCup();
   ring.style.cssText=off?'opacity:0':`opacity:${strokes.size?.18:.4};width:${2*r}px;height:${2*r}px;transform:translate(${e.clientX-r}px,${e.clientY-r}px)`; }
