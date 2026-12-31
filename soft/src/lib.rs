@@ -126,6 +126,12 @@ pub extern "C" fn clear(r: f32, g: f32, b: f32) {
     touch();
 }
 
+/// How waxy the ground is: dried wax is stored as negative relief.
+#[inline(always)]
+fn wax(base: F4) -> f32 { let r = -base.w(); if r <= 0.02 { 0. } else { smooth(0.02, 0.15, r) } }
+/// exp(-3w), near enough: deep paint levels what it covers.
+#[inline(always)]
+fn level(w: f32) -> f32 { let q = 1. / (1. + w * (0.75 + 0.35 * w)); let q = q * q; q * q }
 fn join(a: (i32, i32), b: (i32, i32)) -> (i32, i32) { (a.0.min(b.0), a.1.max(b.1)) }
 /// The cells of row y that the fluid can reach within a substep.
 fn reach(span: &[(i32, i32)], y: usize, w: usize) -> (usize, usize) {
@@ -138,9 +144,10 @@ fn reach(span: &[(i32, i32)], y: usize, w: usize) -> (usize, usize) {
 
 fn velocity(s: &mut Sim, p: &Params) {
     let (w, h) = (s.w, s.h);
-    let gate = |v: f32, force: f32, a: F4, b: F4, na: f32, nb: f32| {
+    let shy = if p.medium == 0. { 5. } else if p.medium == 1. { 1. } else { -0.4 };
+    let gate = |v: f32, force: f32, a: F4, b: F4, na: f32, nb: f32, ga: F4, gb: F4| {
         let (d, r, n) = if v > 0. { (a.x(), b, nb) } else { (b.x(), a, na) };
-        if d < WET || (r.x() < WET && d + force * 6. < p.pin * (1. + p.ragged * (n - 0.45)) * (1. - p.damp * r.y())) { return 0.; }
+        if d < WET || (r.x() < WET && d + force * 6. < (1. + shy * wax(if v > 0. { gb } else { ga })) * p.pin * (1. + p.ragged * (n - 0.45)) * (1. - p.damp * r.y())) { return 0.; }
         let v = if r.x() < WET * 8. { v * (1. - p.finger * (1. - n * n)) } else { v };
         v.clamp(-0.24, 0.24)
     };
@@ -170,7 +177,7 @@ fn velocity(s: &mut Sim, p: &Params) {
                     / (1. + 3. * p.mu / (hf * hf + 0.002) + (hf * (6.5 * p.g + 52. * p.sigma) - 1.).max(0.));
             let nx = if xr == 0 { 0. } else { one(v.x(), lap.x(), 0.5 * (cx + rx), pc - pr, c.z() - r.z(), fx, p.tilt_x) };
             let ny = if yd == 0 { 0. } else { one(v.y(), lap.y(), 0.5 * (cx + ux), pc - pu, c.z() - u.z(), fy, p.tilt_y) };
-            s.v2[i] = F4::new(gate(nx, force, c, r, hc.y(), hr.y()), gate(ny, force, c, u, hc.y(), hu.y()), fx * 0.93, fy * 0.93);
+            s.v2[i] = F4::new(gate(nx, force, c, r, hc.y(), hr.y(), s.base[i], s.base[i + xr]), gate(ny, force, c, u, hc.y(), hu.y(), s.base[i], s.base[i + yd]), fx * 0.93, fy * 0.93);
         }
     }
     core::mem::swap(&mut s.v, &mut s.v2);
@@ -280,7 +287,7 @@ fn react(s: &mut Sim, p: &Params) {
                 let m = |r: usize| s.edge[r + j] * (1. - tx) + s.edge[r + j1] * tx;
                 1. - (m(e0) * (1. - ty) + m(e1) * ty)
             } else { 0. };
-            let soak = ax.min(p.absorb * k * ax / (ax + 0.05) * (1. - ay).max(0.) * (0.6 + 0.8 * hs.z()));
+            let soak = ax.min(p.absorb * k * ax / (ax + 0.05) * (1. - ay).max(0.) * (0.6 + 0.8 * hs.z()) * (1. - wax(s.base[i])));
             ax -= soak;
             ay = (ay + soak * 1.6).min(1.);
             ax = (ax - p.evap * k * (1. + p.evap_edge * edge * edge * edge) * ax / (ax + 0.05) - p.dry * (0.004 + 0.03 * ax)).max(0.);
@@ -288,7 +295,7 @@ fn react(s: &mut Sim, p: &Params) {
             if ax < 0.0015 { ax = 0.; }
             az *= 1. - p.b_decay * k;
             if ax < WET { az *= 0.9; aw *= 0.9; if az + aw < 1e-6 { az = 0.; aw = 0.; } }
-            if p.nucleate > 0. && ax > 0.15 && aw > 0. {
+            if p.nucleate > 0. && ax > 0.15 && aw > 0. && edge < 0.02 {
                 let (cx, cy) = ((x as f32 / 9.).floor(), (y as f32 / 9.).floor());
                 if hash(cx + p.seed * 17.3, cy + p.seed * 17.3) < p.nucleate * k * (aw / ax).min(1.) {
                     let n = |o: f32| hash(cx + p.seed + o, cy + p.seed + o);
@@ -308,7 +315,7 @@ fn react(s: &mut Sim, p: &Params) {
             p0 -= m0; p1 -= m1; d0 += m0; d1 += m1;
             if ax == 0. && p0.w() < 1e-5 { d0 += p0; d1 += p1; p0 = F4::ZERO; p1 = F4::ZERO; }
             if p.lag > 0. && ax > 0.08 {
-                let c = p.lag * k * smooth(0.5, 0.95, p0.w() / (ax + 1e-4));
+                let c = (p.lag * k).max(0.3 * (1. - smooth(0.5, 2., d0.w()))) * smooth(0.5, 0.95, p0.w() / (ax + 1e-4));
                 d0 = d0.mix(p0 * (0.9 / ax), c);
                 d1 = d1.mix(p1 * (0.9 / ax), c);
             }
@@ -345,6 +352,7 @@ pub extern "C" fn stamp() {
     let (s, p) = (sim(), par());
     let (w, h, n) = (s.w, s.h, p.count as usize);
     let (acrylic, water, air) = (p.medium == 1., p.medium == 0., p.tool == 1.);
+    let paste = p.medium == 3. && !air;
     let (kk, ss) = (F4::new(p.ink_k[0], p.ink_k[1], p.ink_k[2], p.ink_k[3]) * p.load, F4::new(p.ink_s[0], p.ink_s[1], p.ink_s[2], p.ink_s[3]) * p.load);
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, 0f32, 0f32);
     for i in 0..n { let (g, r) = (p.seg[i], p.sr[i][0] * 1.2 + 2.);
@@ -357,6 +365,7 @@ pub extern "C" fn stamp() {
             let hs = s.sheet[i];
             let (mut e, mut cov, mut px, mut py) = (0f32, 0f32, 0f32, 0f32);
             let ax = s.a[i].x();
+            let mut blade = 0f32;
             for j in 0..n {
                 let (g, q) = (p.seg[j], p.sr[j]);
                 let (dx, dy) = (g[2] - g[0], g[3] - g[1]);
@@ -369,14 +378,27 @@ pub extern "C" fn stamp() {
                 let dist = ((qx - ux * c).powi(2) + (qy - uy * c).powi(2)).sqrt();
                 if dist > r { continue; }
                 let soft = 1. - smooth(if air { 0. } else { r - 1.6 }, r, dist);
+                if paste {
+                    let run = q[1] + t;
+                    let (g1, g2) = (noise(side * 0.42 + p.seed, run * 0.012), noise(side * 1.3 - p.seed, run * 0.03 + 7.));
+                    let ridge = 0.55 * smooth(0.78, 0.95, side.abs() / r) * noise(run * 0.09, p.seed + side.signum() * 5.);
+                    let b = q[2] * (0.4 + 0.65 * g1 + 0.4 * g2 + ridge) - q[3] * (0.25 + 0.55 * g2 + 0.35 * hs.x()) - 0.1 * hs.x();
+                    if soft > cov { blade = b; }
+                    cov = cov.max(soft);
+                    continue;
+                }
                 let ch = (r * r - side * side).max(0.01).sqrt();
                 let ends = if acrylic { 0 } else { (q[2] + 0.5) as i32 };
                 let a = if ends & 1 == 1 { t - ch } else { (t - ch).max(0.) };
                 let b = if ends & 2 == 2 { t + ch } else { (t + ch).min(len) };
-                let mut hit = if acrylic { q[2] } else {
+                let mut hit = if acrylic { q[2] * if q[3] > 0.5 { 1. } else { 1. - dist * dist / (r * r) } } else {
                     let tip = ((x as f32 + 0.5 - g[2]).powi(2) + (y as f32 + 0.5 - g[3]).powi(2)).sqrt();
                     (b - a).max(0.) / (2. * ch) + q[1] * (1. - smooth(r * 0.55, r, tip))
                 };
+                if water && !air {
+                    let g = wax(s.base[i]);
+                    if g > 0. { hit *= 1. + (1.6 * smooth(0.5, 0.8, 0.75 * noise((x as f32 + 0.5) / 7., (y as f32 + 0.5) / 7.) + 0.25 * noise((x as f32 + 0.5) / 3. + 9., (y as f32 + 0.5) / 3. + 9.)) - 1.) * g; }
+                }
                 if water && !air && q[3] > 0.06 {
                     let br = 0.65 * hs.x() + 0.35 * noise(side * 0.9 + p.seed, t * 0.03 + p.seed);
                     hit *= smooth(q[3] - 0.38, q[3] - 0.14, br + ax * 2.);
@@ -385,6 +407,23 @@ pub extern "C" fn stamp() {
                 if len > 0.01 { px += dx * soft; py += dy * soft; }
             }
             if cov == 0. { continue; }
+            if paste {
+                let w1;
+                if p.load > 0. {
+                    if blade <= 0.03 { continue; }
+                    w1 = ax + (blade.max(ax * 0.45) - ax) * cov * 0.8;
+                    let (m, keep) = ((0.45 * cov).max(1. - smooth(0., 0.05, ax)), w1 / ax.max(1e-4));
+                    s.p0[i] = (s.p0[i] * keep).mix(kk * w1, m); s.p1[i] = (s.p1[i] * keep).mix(ss * w1, m);
+                } else {
+                    let rest = 0.012 + 0.05 * (noise((x as f32 + 0.5) / 2.6, (y as f32 + 0.5) / 2.6) - 0.45).max(0.);
+                    w1 = ax.min(ax + (rest - ax) * cov);
+                    let keep = w1 / ax.max(1e-4);
+                    s.p0[i] = s.p0[i] * keep; s.p1[i] = s.p1[i] * keep;
+                }
+                s.a[i] = F4::new(w1, 0., 0., 0.);
+                hit_span = (hit_span.0.min(x as i32), x as i32 + 1);
+                continue;
+            }
             if air || water {
                 let (lim, k) = if air { (0.075, 0.009) } else { (0.018, 0.0016) };
                 let cap = |x: f32, y: f32, l: f32| { let m = (x * x + y * y).sqrt(); if m > l { (x * l / m, y * l / m) } else { (x, y) } };
@@ -398,10 +437,11 @@ pub extern "C" fn stamp() {
             let a = s.a[i];
             let (mut az, mut ay, mut aw, mut nx) = (a.z(), a.y(), a.w(), ax);
             if acrylic {
-                let w1 = (ax + p.water * e).min(4.);
+                let w1 = (ax + p.water * e).min(5.);
+                let (share, keep) = (p.water * e / w1.max(1e-4), w1 / ax.max(1e-4));
                 if p.load > 0. {
-                    let m = if e > 1e-5 { (cov * 0.5).min(1.) } else { 0. };
-                    s.p0[i] = s.p0[i].mix(kk * w1, m); s.p1[i] = s.p1[i].mix(ss * w1, m);
+                    let m = if p.water > 0. { (share * share * 2.5).min(1.) } else { cov * 0.7 };
+                    s.p0[i] = (s.p0[i] * keep).mix(kk * w1, m); s.p1[i] = (s.p1[i] * keep).mix(ss * w1, m);
                     aw += (p.surf * w1 - aw) * m; nx = w1;
                 } else if ax > 0.05 && hash(((x as f32 + 0.5) / 3.).floor() + p.seed, ((y as f32 + 0.5) / 3.).floor() + p.seed) > 0.985 { az += 2.6 * cov; }
             } else {
@@ -453,7 +493,7 @@ pub extern "C" fn bake() {
         if s.p0[i].is_zero() && s.d0[i].is_zero() && s.a[i].is_zero() { continue; }
         optics_at(s, i, layered);
         let (r, t, b) = (s.r[i], s.t[i], s.base[i]);
-        s.base[i] = with_w(r + t * t * b / (F4::all(1.) - b * r), b.w() + if layered { r.w() * 0.6 } else { 0. });
+        s.base[i] = with_w(r + t * t * b / (F4::all(1.) - b * r), if r.w() <= 0.01 { b.w() } else if par().medium == 3. { -b.w().abs() - r.w() * 0.6 } else if layered { b.w().abs() + r.w() * 0.6 } else { b.w() });
         for x in [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1] { x[i] = F4::ZERO; }
     }
     touch();
@@ -468,7 +508,7 @@ pub extern "C" fn draw() -> u32 {
     let film = |x: f32, y: f32| { // bilinear film height
         let (x, y) = (x.clamp(0., w as f32 - 1.001), y.clamp(0., h as f32 - 1.001));
         let (i, tx, ty) = (y as usize * w + x as usize, x.fract(), y.fract());
-        let q = |j: usize| s.r[j].w() + s.base[j].w();
+        let q = |j: usize| { let (w, b) = (s.r[j].w(), s.base[j].w().abs()); if w == 0. || b == 0. { w + b } else { w + b * level(w) } };
         let (a, b) = (q(i) + (q(i + 1) - q(i)) * tx, q(i + w) + (q(i + w + 1) - q(i + w)) * tx);
         a + (b - a) * ty
     };
@@ -496,7 +536,9 @@ pub extern "C" fn draw() -> u32 {
             let wx = [0.5 * (0.5 - tx) * (0.5 - tx), 0.75 - tx * tx, 0.5 * (0.5 + tx) * (0.5 + tx)];
             let tap = |q: &Vec<F4>| { let line = |j: usize| q[j] * wx[0] + q[j + 1] * wx[1] + q[j + 2] * wx[2]; line(i) * wy[0] + line(i + w) * wy[1] + line(i + 2 * w) * wy[2] };
             let (r, t, base) = (tap(&s.r), tap(&s.t), tap(&s.base));
-            let (film_w, bw) = (r.w(), base.w());
+            let (film_w, bw) = (r.w(), base.w().abs() * level(r.w()));
+            let wet = smooth(0.01, 0.12, film_w);
+            let waxy = if par().medium == 3. { wet.max(wax(base)) } else { wax(base) * (1. - wet) };
             let all = film_w + bw;
             let j = py * s.vw + px;
             let fine = &s.fine;
@@ -505,10 +547,10 @@ pub extern "C" fn draw() -> u32 {
             let mut ny = -(fine[j + fd] - fine[j - fu]) * fill;
             let mut occ = 0f32;
             if all > 0.004 {
-                let g = if layered { 0.52 } else if s.paper == 0 { 0.5 } else { 0.7 };
+                let g = if layered { 0.52 } else if s.paper == 0 { 0.5 } else { 0.7 } * (1. + 0.5 * waxy);
                 nx -= (film(gx + 1.2, gy) - film(gx - 1.2, gy)) * g;
                 ny -= (film(gx, gy + 1.2) - film(gx, gy - 1.2)) * g;
-                if all > 0.02 && (layered || bw > 0.) {
+                if all > 0.02 && (layered || waxy > 0. || bw > 0.) {
                     for k in 1..=5 { let q = (k * k) as f32 * 0.4 + 0.6; occ = occ.max((film(gx - 0.76 * q, gy - 0.94 * q) - all) * 0.55 / q - 0.12); }
                 }
             }
@@ -518,7 +560,8 @@ pub extern "C" fn draw() -> u32 {
             let sub = base * if s.paper == 0 { 1. - 0.07 * t.w() } else { 1. };
             let mut c = (r + t * t * sub / (F4::all(1.) - sub * r)) * (1. + (shade - 1.) * 0.85);
             c = c * (1. - (occ * if layered { 1.6 } else { 0.6 }).clamp(0., 0.45));
-            let shine = smooth(0.01, 0.12, film_w).max(smooth(0.02, 0.2, bw) * 0.6);
+            let shine = wet.max(smooth(0.02, 0.2, bw) * 0.6) * (1. - waxy);
+            if waxy > 0. { let q = (nx * hx + ny * hy + nz * hz).max(0.); let q = q * q * q; let q = q * q; c = c + F4::all(waxy * 0.07 * q * q); }
             if shine > 0. {
                 let q = (nx * hx + ny * hy + nz * hz).max(0.);
                 let q = q * q; let q = q * q; let q = q * q; let q8 = q; let q = q * q; let q = q * q; let q = q * q; // ^64, then ^72

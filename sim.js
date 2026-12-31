@@ -11,6 +11,8 @@ export const MEDIA = {
   ink: { id:2, paper:2, steps:8, G:.15, relief:.02, sigma:.004, mu:.002, visc:.06, marB:.05, pin:.03, ragged:2, damp:0, finger:.98, tilt:.008,
     mar:.18, diff:.004, capD:0, absorb:0, evap:.0003, evapEdge:30, evapS:.02, settle:.0008, lift:.05, lag:0, bDecay:.012, nucleate:0,
     water:.4, load:3, surf:.35, dwell:.22 },
+  // Beeswax paste under a knife. It stays where it is put (still), so it needs no flow.
+  wax: { id:3, paper:0, still:true, steps:0, tilt:0, water:0, load:1.5, surf:0, dwell:0 },
 };
 
 // diffuse reflectance of the bare sheet, linear
@@ -51,15 +53,15 @@ export class Sheet {
   // Wet paint of another medium dries in place and becomes the ground for this one.
   begin(name){ const m=MEDIA[name]; if(m!==this.m){ if(!this.blank) this.bake(); this.m=m; } this.blank=false; }
   // segs: [{x0,y0,x1,y1,r,dwell,weight,dry}] in cells
-  stamp(segs, ink, {air=false, water=1, load=1}={}){
+  stamp(segs, ink, {air=false, water=1, load=1, seed=Math.random()*99}={}){
     const m=this.m;
     for(let i=0;i<segs.length;i+=16){ const part=segs.slice(i,i+16), seg=new Float32Array(64), sr=new Float32Array(64);
       part.forEach((s,j)=>{ seg.set([s.x0,s.y0,s.x1,s.y1],j*4); sr.set([s.r,s.dwell,s.weight,s.dry],j*4); });
       this.stampPass({seg,sr,count:part.length,medium:m.id,tool:air?1:0,K:ink?.K??[0,0,0,0],S:ink?.S??[0,0,0,0],water:m.water*water,load:ink?m.load*load:0,
-        surf:ink?m.surf:m.id===2?1.6:0,seed:Math.random()*99}); }
+        surf:ink?m.surf:m.id===2?1.6:0,seed}); }
   }
   step(){ // one tick, 1/60 s
-    const m=this.m, n=Math.max(3,Math.round(m.steps*this.quality));
+    const m=this.m; if(m.still){ this.dryLeft=0; return; } const n=Math.max(3,Math.round(m.steps*this.quality));
     this.stepPass({...m,medium:m.id,tilt:this.tilt.map(x=>x*m.tilt),k:n/m.steps,seed:this.tick++%997,dry:this.dryLeft>0?1:0},n);
     if(this.dryLeft>0) this.dryLeft--;
   }

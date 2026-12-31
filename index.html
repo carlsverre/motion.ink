@@ -34,12 +34,18 @@ nav .dot{background:var(--ink)}
 svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 #mix input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 #tilt{touch-action:none;cursor:grab}
+#tilt.off{color:color-mix(in srgb,var(--ink) 35%,transparent)}
+#tilt.off::after{content:'';position:absolute;width:26px;height:1.5px;background:currentColor;transform:rotate(-45deg)}
+#tilt.sensor{box-shadow:0 0 0 2px var(--ink)}
+#label{position:fixed;transform:translateY(-50%);opacity:0;transition:opacity .15s;pointer-events:none;white-space:nowrap;font-size:13px;background:var(--sheet);padding:2px 9px;border-radius:99px}
+#label kbd{font:inherit;opacity:.5;margin-left:.6em}
 #tilt b{width:10px;height:10px;border-radius:50%;background:currentColor}
 #fail{position:fixed;inset:0;display:none;place-items:center;padding:24px;text-align:center}
 @media(prefers-reduced-motion:reduce){nav{transition:none}}
 </style>
 <div id="c" role="img" aria-label="Painting surface. Press Tab for colors, tools and utilities."></div>
 <div id="ring"></div>
+<div id="label" aria-hidden="true"></div>
 <svg id="cup" aria-hidden="true"></svg>
 <nav id="colors" aria-label="Colors"></nav>
 <nav id="tools" aria-label="Tools"></nav>

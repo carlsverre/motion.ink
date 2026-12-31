@@ -1,4 +1,6 @@
-const k=sim.scale; const drop=(ink,x,y,r,n)=>{ sim.begin(sim.med); for(let i=0;i<n;i++){ const ac=sim.med==='acrylic'; sim.stamp([{x0:(x-.01)*k,y0:y*k,x1:x*k,y1:y*k,r:r*k,dwell:MEDIA[sim.med].dwell,weight:ac?Math.min(1,10/(r*k)):(i==0?3:0),dry:0}],ink); T(); } };
-sim.med='acrylic'; sim.suit('acrylic'); const pal=['#e42024','#ffc99a','#92a378'].map(h=>pigment(h,.9,0));
-let c=0; for(let j=0;j<360;j++) drop(pal[Math.floor(c+=.05)%3],200,200,16,1); T(100);
-for(let j=0;j<100;j++) drop(pal[Math.floor(c+=.05)%3],470,120+j*1.5,14,1); sim.tilt=[.3,.6]; T(100);sim.tilt=[0,0]; T(150);
+// One cup held still, one dragged in a zigzag. Positions in css pixels.
+const k=sim.scale, inks=(...c)=>c.map(h=>pigment(h,.9,0)); sim.med='acrylic'; sim.suit('acrylic'); sim.begin('acrylic');
+function pour(path,volume,colors,ticks){ const c=new Cup(volume*k*k,inks(...colors)), s=new Stream(path[0][0]*k,path[0][1]*k);
+  for(let i=0;i<ticks&&!c.empty;i++){ const f=Math.min(.9999,i/ticks)*(path.length-1), j=f|0, a=path[j], b=path[Math.min(j+1,path.length-1)]; s.land(sim,c,(a[0]+(b[0]-a[0])*(f-j))*k,(a[1]+(b[1]-a[1])*(f-j))*k,c.pour(null),k); T(); } return c; }
+pour([[170,210],[172,212]],90000,['#f4c430','#1fa36b','#e8792b','#2f6fd0','#f3f1ea'],400);
+pour([[380,60],[600,110],[380,170],[600,230],[380,300],[560,370]],60000,['#19191c','#f3f1ea'],300); T(60);

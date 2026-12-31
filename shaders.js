@@ -3,7 +3,7 @@
 //   V  = velocity on the right/bottom cell faces (xy), external surface force (zw)
 //   P0 = suspended pigment absorption K.rgb, mass     P1 = scattering S.rgb, granulating mass
 //   D0, D1 = the same two for pigment settled on the sheet (acrylic: the lower paint layer)
-//   B  = everything painted in an earlier medium: color, relief
+//   B  = everything painted in an earlier medium: color, relief (negative where the surface is wax)
 //   H  = sheet: height, contact line roughness, fibre conductance, broad noise
 //   E  = blurred wet mask, for faster drying near the contact line
 
@@ -18,6 +18,7 @@ ivec2 q;
 #define X ivec2(1,0)
 #define Y ivec2(0,1)
 #define WET .004
+#define WAX(b) smoothstep(.02,.15,-(b).a)          // dried wax is stored as negative relief
 `;
 
 const NOISE = `
@@ -47,13 +48,14 @@ void main(){
 // Thin film momentum: gravity, sheet relief, surface tension, tilt, Marangoni stress,
 // lateral viscosity and an implicit no-slip drag that grows as the film thins.
 export const VEL = HEAD + `
-uniform sampler2D A, V, H; uniform vec2 tilt;
+uniform sampler2D A, V, H, B; uniform vec2 tilt; uniform int medium;
 uniform float G, relief, sigma, mu, visc, marB, pin, damp, ragged, finger;
 out vec4 o;
-float gate(float v, float force, vec4 a, vec4 b, float na, float nb){
+float gate(float v, float force, vec4 a, vec4 b, float na, float nb, ivec2 to){
   float d = v>0. ? a.x : b.x; vec4 r = v>0. ? b : a; float n = v>0. ? nb : na;
   if(d<WET) return 0.;
-  if(r.x<WET && d + force*6. < pin*(1.+ragged*(n-.45))*(1.-damp*r.y)) return 0.;
+  float hold=1.; if(r.x<WET) hold+=(medium==0?5.:medium==1?1.:-.4)*WAX(F(B, v>0.?to:ivec2(0)));   // water and acrylic shy away from wax, alcohol runs over it
+  if(r.x<WET && d + force*6. < hold*pin*(1.+ragged*(n-.45))*(1.-damp*r.y)) return 0.;
   if(r.x<WET*8.) v*=1.-finger*(1.-n*n);          // the front runs faster along easy paths
   return clamp(v,-.24,.24);
 }
@@ -71,8 +73,8 @@ void main(){
   vec2 f = vec2(pc-pr,pc-pu) + tilt + marB*(c.z-vec2(r.z,u.z))/(hf+.15) + v.zw/(hf+.2);
   vec2 n = (v.xy + visc*lap + f)/(1. + 3.*mu/(hf*hf+.002) + max(vec2(0), hf*(6.5*G+52.*sigma)-1.)); // last term: just enough damping for deep film to stay stable
   float ff = length(v.zw);
-  n.x = gate(n.x, ff, c, r, hc.y, hr.y);
-  n.y = gate(n.y, ff, c, u, hc.y, hu.y);
+  n.x = gate(n.x, ff, c, r, hc.y, hr.y, X);
+  n.y = gate(n.y, ff, c, u, hc.y, hu.y, Y);
   if(q.x>=N.x-1) n.x=0.; if(q.y>=N.y-1) n.y=0.;
   o = vec4(n, v.zw*.93);
 }`;
@@ -119,7 +121,7 @@ void main(){
 // Slow exchange once per tick: absorption, evaporation, settling, lifting, cell nucleation.
 // Compiled twice, writing either the film (FILM) or the settled layer.
 const REACT_ = NOISE + `
-uniform sampler2D A, P0, P1, D0, D1, H, E;
+uniform sampler2D A, P0, P1, D0, D1, H, E, B;
 uniform float k, absorb, evap, evapEdge, evapS, settle, lift, lag, bDecay, nucleate, seed, dry;
 #ifdef FILM
 layout(location=0) out vec4 oA; layout(location=1) out vec4 o0; layout(location=2) out vec4 o1;
@@ -130,7 +132,7 @@ void main(){
   q=ivec2(gl_FragCoord.xy);
   vec4 a=F(A,ivec2(0)), p0=F(P0,ivec2(0)), p1=F(P1,ivec2(0)), d0=F(D0,ivec2(0)), d1=F(D1,ivec2(0)), h=F(H,ivec2(0));
   float edge = 1.-texture(E,(vec2(q)+.5)/vec2(N)).x;
-  float in_ = min(a.x, absorb*k*a.x/(a.x+.05)*max(0.,1.-a.y)*(.6+.8*h.z));
+  float in_ = min(a.x, absorb*k*a.x/(a.x+.05)*max(0.,1.-a.y)*(.6+.8*h.z)*(1.-WAX(F(B,ivec2(0)))));
   a.x-=in_; a.y=min(1.,a.y+in_*1.6);
   a.x=max(0., a.x - evap*k*(1.+evapEdge*edge*edge*edge)*a.x/(a.x+.05) -  // a thin rim clings to the sheet and keeps drawing pigment outwards
       dry*(.004+.03*a.x));
@@ -138,7 +140,7 @@ void main(){
   if(a.x<.0015) a.x=0.;
   a.z*=1.-bDecay*k; if(a.x<WET) a.zw*=.9;
   // silicone comes out of solution as droplets
-  if(nucleate>0. && a.x>.15){
+  if(nucleate>0. && a.x>.15 && edge<.02){
     vec2 cell=floor(vec2(q)/9.); float r=hash(cell+seed*17.3);
     vec2 c=(cell+.25+.5*vec2(hash(cell+seed+3.),hash(cell+seed+8.)))*9.;
     float sz=.8+2.6*pow(hash(cell+seed+5.),3.);
@@ -151,7 +153,7 @@ void main(){
   vec4 m0=p0*dn-d0*up, m1=p1*dn-d1*up;
   p0-=m0; p1-=m1; d0+=m0; d1+=m1;
   // in a pour the lower layer trails the surface, so an opening cell shows older colour
-  if(lag>0. && a.x>.08){ float c=lag*k*smoothstep(.5,.95,p0.w/(a.x+1e-4)); d0=mix(d0,p0/a.x*.9,c); d1=mix(d1,p1/a.x*.9,c); }
+  if(lag>0. && a.x>.08){ float c=max(lag*k, .3*(1.-smoothstep(.5,2.,d0.w)))*smoothstep(.5,.95,p0.w/(a.x+1e-4)); d0=mix(d0,p0/a.x*.9,c); d1=mix(d1,p1/a.x*.9,c); }
   // whatever reaches the rim runs off the sheet
   if(min(min(q.x,q.y),min(N.x-1-q.x,N.y-1-q.y))<2){ a.xzw*=.7; p0*=.7; p1*=.7; }
 #ifdef FILM
@@ -177,7 +179,7 @@ void main(){
 
 // Brush, dropper, pouring stream and breath. seg = capsule, sr = radius, dwell, weight, dryness
 const STAMP_ = NOISE + `
-uniform sampler2D A, P0, P1, V, H;
+uniform sampler2D A, P0, P1, V, H, B;
 uniform vec4 seg[16], sr[16]; uniform int count, medium, tool; uniform vec4 K, S; uniform float water, load, surf, seed;
 #ifdef FORCE
 out vec4 oV;
@@ -186,7 +188,7 @@ layout(location=0) out vec4 oA; layout(location=1) out vec4 o0; layout(location=
 #endif
 void main(){
   q=ivec2(gl_FragCoord.xy); vec2 x=vec2(q)+.5;
-  vec4 h=F(H,ivec2(0)), a=F(A,ivec2(0)); float e=0., cov=0.; vec2 push=vec2(0);
+  vec4 h=F(H,ivec2(0)), a=F(A,ivec2(0)); float e=0., cov=0., blade=0.; vec2 push=vec2(0); float paste=medium==3&&tool==0?1.:0.;
   for(int i=0;i<count;i++){
     vec4 g=seg[i]; vec4 s=sr[i]; vec2 d=g.zw-g.xy; float L=length(d);
     vec2 u=L>1e-3?d/L:vec2(1,0), y=x-g.xy;
@@ -195,12 +197,19 @@ void main(){
     float dist=length(y-u*clamp(t,0.,L));
     if(dist>r) continue;
     float soft=smoothstep(r,tool==1?0.:r-1.6,dist);
+    if(paste>0.){                                              // a knife: grooves along the way, a ridge at its ends, breaking up as it empties
+      float side=dot(y,vec2(-u.y,u.x)), run=s.y+t;
+      float g1=vn(vec2(side*.42+seed,run*.012)), g2=vn(vec2(side*1.3-seed,run*.03+7.));
+      float b=s.z*(.4+.65*g1+.4*g2+.55*smoothstep(.78,.95,abs(side)/r)*vn(vec2(run*.09,seed+sign(side)*5.))) - s.w*(.25+.55*g2+.35*h.x) - .1*h.x;
+      if(soft>cov) blade=b; cov=max(cov,soft); continue;
+    }
     float ch=sqrt(max(r*r-off*off,.01));
     // share of the brush that passes over here; the first and last capsule of a stroke have round, full ends
     int ends=int(s.z+.5); float lo=(ends&1)==1&&medium!=1?t-ch:max(0.,t-ch), hi=(ends&2)==2&&medium!=1?t+ch:min(L,t+ch);
     float pass=max(0.,hi-lo)/(2.*ch);
-    float hit = medium==1 ? s.z : pass + s.y*smoothstep(r,r*.55,length(x-g.zw));
-    if(medium==0 && tool==0){                                  // a fast, thirsty brush only touches the peaks
+    float hit = medium==1 ? s.z*(s.w>.5?1.:1.-dist*dist/(r*r)) : pass + s.y*smoothstep(r,r*.55,length(x-g.zw));
+    if(medium==0 && tool==0){ hit*=mix(1., 1.6*smoothstep(.5,.8,vn(x/7.)*.75+vn(x/3.+9.)*.25), WAX(F(B,ivec2(0))));   // on wax only beads stay
+                                                 // a fast, thirsty brush only touches the peaks
       float br=.65*h.x+.35*vn(vec2(off*sign(dot(y,vec2(-u.y,u.x)))*.9, t*.03)+seed);
       hit*=mix(1., smoothstep(s.w-.38,s.w-.14,br+a.x*2.), step(.06,s.w));
     }
@@ -213,11 +222,18 @@ void main(){
   oV=v;
 #else
   vec4 p0=F(P0,ivec2(0)), p1=F(P1,ivec2(0));
-  if(tool==0){
+  if(paste>0.){
+    if(cov>0.){
+      float w0=a.x, w1, m=1.;
+      if(load>0.){ if(blade>.03){ w1=mix(w0,max(blade,w0*.45),cov*.8); m=max(.45*cov,1.-smoothstep(0.,.05,w0)); p0=mix(p0*(w1/max(w0,1e-4)),vec4(K.rgb,K.a)*load*w1,m); p1=mix(p1*(w1/max(w0,1e-4)),S*load*w1,m); a.x=w1; } }
+      else { w1=min(w0,mix(w0,.012+.05*max(0.,vn(x/2.6)-.45),cov)); p0*=w1/max(w0,1e-4); p1*=w1/max(w0,1e-4); a.x=w1; } // scrape back
+    }
+  } else if(tool==0){
     if(medium==1){
-      float w1=min(a.x+water*e, 4.);
-      if(load>0.){ float m=min(1., cov*.5*step(1e-5,e));       // the stream lands on top
-        p0=mix(p0,vec4(K.rgb,K.a)*load*w1,m); p1=mix(p1,S*load*w1,m); a.w=mix(a.w,surf*w1,m); a.x=w1; }
+      float w1=min(a.x+water*e, 5.), share=water*e/max(w1,1e-4), keep=w1/max(a.x,1e-4);
+      if(load>0.){ // the thread colors its core; what else arrives pushes the older paint outwards
+        float m=water>0. ? min(1.,share*share*2.5) : cov*.7;
+        p0=mix(p0*keep,vec4(K.rgb,K.a)*load*w1,m); p1=mix(p1*keep,S*load*w1,m); a.w=mix(a.w,surf*w1,m); a.x=w1; }
       else if(hash(floor(x/3.)+seed)>.985 && a.x>.05) a.z+=2.6*cov;
     } else {
       float dw=water*e*max(0.,1.-a.x/(medium==0?1.5:2.2));
@@ -252,12 +268,13 @@ void main(){ q=ivec2(gl_FragCoord.xy); vec4 a=F(A,ivec2(0));
   vec3 k=F(P0,ivec2(0)).rgb, s=F(P1,ivec2(0)).rgb, dk=F(D0,ivec2(0)).rgb, ds=F(D1,ivec2(0)).rgb, R, T;
   if(medium==1){ vec3 r,t; km(k,s,R,T); km(dk,ds,r,t); vec3 m=1./(1.-R*r); R=R+T*T*r*m; T=T*t*m; }
   else km(k+dk,s+ds,R,T);
-  if(bake==1){ vec4 b=F(B,ivec2(0)); oR=vec4(R+T*T*b.rgb/(1.-b.rgb*R), b.a+(medium==1?a.x*.6:0.)); return; }
+  if(bake==1){ vec4 b=F(B,ivec2(0)); oR=vec4(R+T*T*b.rgb/(1.-b.rgb*R), medium==3&&a.x>.01 ? -abs(b.a)-a.x*.6 : medium==1&&a.x>.01 ? abs(b.a)+a.x*.6 : b.a); return; }
   oR=vec4(R,a.x); oT=vec4(T,a.y);
 }`;
 
 export const SHOW = `#version 300 es
 precision highp float; precision highp sampler2D;
+#define WAX(b) smoothstep(.02,.15,-(b).a)
 uniform sampler2D R, T, B, H; uniform vec2 res, view; uniform int medium, paper; out vec4 o;
 vec4 smoothed(sampler2D t, vec2 uv){         // cubic B-spline in four bilinear taps
   vec2 s=vec2(textureSize(t,0)), p=uv*s-.5, i=floor(p), f=p-i, g=1.-f;
@@ -265,16 +282,16 @@ vec4 smoothed(sampler2D t, vec2 uv){         // cubic B-spline in four bilinear 
   vec2 u=(i-.5+w1/a)/s, v=(i+1.5+w3/b)/s;
   return (texture(t,u)*a.x+texture(t,vec2(v.x,u.y))*b.x)*a.y+(texture(t,vec2(u.x,v.y))*a.x+texture(t,v)*b.x)*b.y;
 }
-float film(vec2 p){ return texture(R,p).a + texture(B,p).a; }
+float film(vec2 p){ float w=texture(R,p).a; return w + abs(texture(B,p).a)*exp(-3.*w); }   // deep paint levels what it covers
 float sheet(vec2 p){ return texelFetch(H, clamp(ivec2(p),ivec2(0),textureSize(H,0)-1),0).x; }
 void main(){
   vec2 p=vec2(gl_FragCoord.x, res.y-gl_FragCoord.y), uv=p*view, e=1.2/vec2(textureSize(R,0));
   vec4 r=smoothed(R,uv), t=smoothed(T,uv);
-  vec4 base=smoothed(B,uv); float w=r.a, all=w+base.a, wet=smoothstep(.01,.12,w);
+  vec4 base=smoothed(B,uv); float w=r.a, all=w+abs(base.a)*exp(-3.*w), wet=smoothstep(.01,.12,w), wax=medium==3?max(wet,WAX(base)):WAX(base)*(1.-wet);
   vec2 gf=vec2(film(uv+vec2(e.x,0))-film(uv-vec2(e.x,0)), film(uv+vec2(0,e.y))-film(uv-vec2(0,e.y)));
   vec2 gs=vec2(sheet(p+vec2(1,0))-sheet(p-vec2(1,0)), sheet(p+vec2(0,1))-sheet(p-vec2(0,1)));
   float tooth = paper==0?.17:paper==1?.10:.05, fill = exp(-all*(medium==1?7.:3.));
-  vec2 g = gs*tooth*fill + gf*(medium==1?.52:medium==0?.5:.7);
+  vec2 g = gs*tooth*fill + gf*(medium==1?.52:medium==0?.5:.7)*(1.+.5*wax);
   vec3 n=normalize(vec3(-g,1.)), l=normalize(vec3(-.5,-.62,.95));
   float shade=max(dot(n,l),0.)/l.z;
   vec3 sub = base.rgb*mix(1., .93, t.a*float(paper==0));
@@ -287,7 +304,7 @@ void main(){
   vec3 hv=normalize(l+vec3(0,0,1)); vec2 rf=2.*n.xy*n.z;
   float gloss=pow(max(dot(n,hv),0.),70.)*(medium==1?.5:.35);
   float sky=smoothstep(.05,.5,dot(rf,normalize(vec2(-.6,-.8))))*(medium==1?.13:.07);
-  c += max(wet,smoothstep(.02,.2,base.a)*.6)*(gloss+sky);
+  c += max(wet,smoothstep(.02,.2,base.a)*.6)*(gloss+sky)*(1.-wax) + wax*.07*pow(max(dot(n,hv),0.),12.);   // wax has a satin sheen
   c = max(c,0.); c = mix(12.92*c, 1.055*pow(c,vec3(1./2.4))-.055, step(.0031308,c));
   float dn=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453);
   o=vec4(c+(dn-.5)/255.,1);
