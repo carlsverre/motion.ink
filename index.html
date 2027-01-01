@@ -56,6 +56,8 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke
 #tilt.off{color:color-mix(in srgb,var(--ink) 40%,transparent)}
 #tilt.off::after{content:'';position:absolute;width:26px;height:1.5px;background:currentColor;transform:rotate(-45deg)}
 #label{position:fixed;left:0;top:0;width:max-content;z-index:3;opacity:0;transition:opacity .15s;pointer-events:none;max-width:calc(100vw - 16px);font-size:13px;line-height:22px;background:var(--sheet);box-shadow:0 0 0 1px var(--line);padding:2px 10px;border-radius:99px}
+#about{display:flex;justify-content:space-between;gap:20px;margin:6px 4px 0;padding:10px 8px 4px;border-top:1px solid var(--line);font-size:12px;line-height:18px;white-space:nowrap}
+#about a{color:inherit;opacity:.7;text-underline-offset:3px}#about a:hover{opacity:1}#about span{opacity:.5;user-select:text;-webkit-user-select:text}
 kbd{font:inherit;opacity:.5;margin-left:.6em}
 #fail{position:fixed;inset:0;display:none;place-items:center;padding:24px;text-align:center}
 @media(prefers-reduced-motion:reduce){#bar,#label{transition:none}}

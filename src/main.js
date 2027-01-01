@@ -146,7 +146,8 @@ function colors(){
 function more(){
   const d=state.theme==='dark', item=(ic,text,key,fn)=>{ const b=button(icon(ic)+`<span>${text}</span>`,text,'',()=>{ shut(); fn(); },{role:'menuitem'}); if(!touch) b.append(el('kbd',{},key)); return b; };
   panels.more.replaceChildren(item('dry','Dry now','d',dry),item('save','Save image','s',save),item(d?'sun':'moon',d?'Light sheet':'Dark sheet','l',()=>setTheme(d?'light':'dark',true)),
-    ...tape.any?[item('peel','Remove all tape','t',peelAll)]:[],...penUsed?[item(fingersToo?'brush':'hand',fingersToo?'Paint with pen only':'Paint with fingers too','f',()=>{ fingersToo=!fingersToo; memory.set('fingers',+fingersToo); more(); })]:[],item('page','New sheet','n',clear),...previous?.theme===state.theme?[item('undo','Last sheet back','z',bringBack)]:[]);
+    ...tape.any?[item('peel','Remove all tape','t',peelAll)]:[],...penUsed?[item(fingersToo?'brush':'hand',fingersToo?'Paint with pen only':'Paint with fingers too','f',()=>{ fingersToo=!fingersToo; memory.set('fingers',+fingersToo); more(); })]:[],item('page','New sheet','n',clear),...previous?.theme===state.theme?[item('undo','Last sheet back','z',bringBack)]:[],
+    el('div',{id:'about',role:'none'},`<a href="https://carlsverre.com/" target="_blank" rel="noopener" role="menuitem">a carlsverre project</a><span>${__VERSION__}</span>`));
 }
 
 function use(id){ if(strokes.size||switching) return; waxInk=null; state.tool=id; state.peel=false; state.clear=id==='alcohol'; if(MEDIUM[id]) sim.suit(state.medium=MEDIUM[id]); if(panel==='color') shut(); colors(); tools(); aim(); wake(); }
