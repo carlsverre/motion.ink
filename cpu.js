@@ -1,5 +1,5 @@
 // Software renderer: the same steps in WebAssembly SIMD (soft/src/lib.rs), drawn to a 2D canvas.
-import { Sheet, resample } from './sim.js';
+import { Sheet, SHEET, resample } from './sim.js';
 
 // order of Params in lib.rs
 const FIELDS=['G','relief','sigma','mu','visc','marB','pin','ragged','damp','finger','mar','diff','capD','absorb','evap','evapEdge','evapS','settle','lift',
@@ -15,33 +15,28 @@ export class CpuSheet extends Sheet {
     if(u.tilt?.length){ f[p+FIELDS.indexOf('tiltX')]=u.tilt[0]; f[p+FIELDS.indexOf('tiltY')]=u.tilt[1]; }
     let o=p+FIELDS.length; for(const [k,n] of [['K',4],['S',4],['seg',64],['sr',64]]){ if(u[k]) f.set(u[k],o); o+=n; }
   }
-  resize(cssW,cssH,dpr,cells){
-    const c=this.canvas; this.scale??=Math.min(1,Math.sqrt(cells/(cssW*cssH)));
-    this.dpr=Math.min(dpr,Math.sqrt(1.5e6/(cssW*cssH))); c.width=Math.round(cssW*this.dpr); c.height=Math.round(cssH*this.dpr);
-    const w=Math.max(this.w,Math.ceil(cssW*this.scale)), h=Math.max(this.h,Math.ceil(cssH*this.scale)), view=this.scale/this.dpr;
-    this.set({medium:this.m.id});
-    if(w>this.w||h>this.h){ const old=this.w&&this.layers(), {blank}=this; this.w=w; this.h=h;
-      this.x.alloc(w,h,c.width,c.height,view); this.clear(); if(old){ this.putLayers(old); this.blank=blank; } }
-    else this.x.set_view(c.width,c.height,view);
-    this.papers();
-  }
+  pixels=1.5e6; side=8192;
+  alloc(w,h){ const c=this.canvas; this.set({medium:this.m.id}); this.x.alloc(w,h,c.width,c.height,this.scale/this.dpr); }
+  view(){ const c=this.canvas; this.set({medium:this.m.id}); this.x.set_view(c.width,c.height,this.scale/this.dpr); }
   papers(){ this.set({medium:this.m.id}); this.x.paper(this.kind,this.scale,this.dpr); }
   layer(i){ return new Float32Array(this.x.memory.buffer,this.x.layer(i),this.w*this.h*4); }
-  layers(){ return {w:this.w,h:this.h,d:this.blank?null:[0,1,2,3,4,5].map(i=>this.layer(i).slice())}; }
-  putLayers(l){ if(!l.d) return; const W=this.w*4, n=Math.min(l.w,this.w)*4;
-    l.d.forEach((d,i)=>{ const t=this.layer(i); for(let y=0;y<Math.min(l.h,this.h);y++) t.set(d.subarray(y*l.w*4,y*l.w*4+n),y*W); });
-    this.set({medium:this.m.id}); this.x.touch(); }
+  layers(){ return {w:this.w,h:this.h,scale:this.scale,d:this.blank?null:[0,1,2,3,4,5].map(i=>this.layer(i).slice())}; }
+  putLayers(l){ if(!l.d) return; const {w,h,scale}=this, same=w===l.w&&h===l.h&&scale===l.scale, bare=[...SHEET[this.theme],0];
+    l.d.forEach((data,i)=>this.layer(i).set(same?data:resample({...l,data},w,h,scale,i===5?bare:[0,0,0,0]))); this.set({medium:this.m.id}); this.x.touch(); }
   drop(){}
   wipe(rgb){ this.set({medium:this.m.id}); this.x.clear(...rgb); }
   bake(){ this.set({medium:this.m.id}); this.x.bake(); }
-  getGround(){ return {data:this.layer(5).slice(),w:this.w,h:this.h,scale:this.scale}; }
-  putGround(g){ this.layer(5).set(resample(g,this.w,this.h,this.scale)); this.x.touch(); }
+  // the address first: making room for the copy may move the memory
+  dried(){ const {w,h,scale}=this; this.set({medium:this.m.id}); const at=this.x.ground(); return {data:new Float32Array(this.x.memory.buffer,at,w*h*4).slice(),w,h,scale}; }
+  async ground(){ return this.groundNow(); }
+  putGround(g){ this.layer(5).set(resample(g,this.w,this.h,this.scale,[...SHEET[this.theme],0])); this.set({medium:this.m.id}); this.x.touch(); }
   stampPass(u){ this.set(u); if(u.tool===2) this.x.scrape(...u.bare); else this.x.stamp(); }
   stepPass(u,n){ this.set(u); this.x.step(n); }
-  draw(){
-    this.set({medium:this.m.id}); const rows=this.x.draw(); if(!rows) return;
+  // hurry: when drawing takes long, every other row now and the rest next time. True if there is such a rest.
+  draw(hurry){
+    const t=performance.now(), half=!!hurry&&this.slow>20; this.set({medium:this.m.id}); const rows=this.x.draw(half); if(!rows) return half;
     const {width,height}=this.canvas, top=rows>>>16, img=new ImageData(new Uint8ClampedArray(this.x.memory.buffer,this.x.image(),width*height*4),width,height);
-    this.ctx.putImageData(img,0,0,0,top,width,(rows&65535)-top);
+    this.ctx.putImageData(img,0,0,0,top,width,(rows&65535)-top); this.slow=(performance.now()-t)*(half?2:1); return half;
   }
   destroy(){}
 }

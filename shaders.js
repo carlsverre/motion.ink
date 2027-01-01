@@ -18,6 +18,9 @@ ivec2 q;
 #define X ivec2(1,0)
 #define Y ivec2(0,1)
 #define WET .004
+// Infinite, not a number or beyond a million: told by the bits, because compilers may assume that a float is always a number.
+bool bad(float x){ return (floatBitsToUint(x)&0x7f800000u)>=0x49800000u; }
+bool bad(vec4 x){ return bad(x.x+x.y+x.z+x.w); }
 #define WAX(b) smoothstep(.02,.15,-(b).a)          // dried wax is stored as negative relief
 `;
 
@@ -49,6 +52,7 @@ uniform sampler2D A, V, H, B; uniform vec2 tilt; uniform int medium;
 uniform float G, relief, sigma, mu, visc, marB, pin, damp, ragged, finger;
 out vec4 o;
 float gate(float v, float force, vec4 a, vec4 b, float na, float nb, ivec2 to){
+  if(bad(v)) return 0.;                            // whatever went wrong here ends here
   float d = v>0. ? a.x : b.x; vec4 r = v>0. ? b : a; float n = v>0. ? nb : na;
   if(d<WET) return 0.;
   float hold=1.; if(r.x<WET) hold+=(medium==0?5.:-.4)*WAX(F(B, v>0.?to:ivec2(0)));   // water shies away from wax, alcohol runs over it
@@ -69,6 +73,7 @@ void main(){
   vec2 hf = .5*(c.x+vec2(r.x,u.x));
   vec2 f = vec2(pc-pr,pc-pu) + tilt + marB*(c.z-vec2(r.z,u.z))/(hf+.15) + v.zw/(hf+.2);
   vec2 n = (v.xy + visc*lap + f)/(1. + 3.*mu/(hf*hf+.002) + max(vec2(0), hf*(6.5*G+52.*sigma)-1.)); // last term: just enough damping for deep film to stay stable
+  if(bad(v)||dot(v.zw,v.zw)>1.) v=vec4(0);
   float ff = length(v.zw);
   n.x = gate(n.x, ff, c, r, hc.y, hr.y, X);
   n.y = gate(n.y, ff, c, u, hc.y, hu.y, Y);
@@ -128,6 +133,7 @@ layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
 void main(){
   q=ivec2(gl_FragCoord.xy);
   vec4 a=F(A,ivec2(0)), p0=F(P0,ivec2(0)), p1=F(P1,ivec2(0)), d0=F(D0,ivec2(0)), d1=F(D1,ivec2(0)), h=F(H,ivec2(0));
+  if(bad(a+p0+p1+d0+d1)) a=p0=p1=d0=d1=vec4(0);   // start this cell again
   float edge = 1.-texture(E,(vec2(q)+.5)/vec2(N)).x;
   float in_ = min(a.x, absorb*k*a.x/(a.x+.05)*max(0.,1.-a.y)*(.6+.8*h.z)*(1.-WAX(F(B,ivec2(0)))));
   a.x-=in_; a.y=min(1.,a.y+in_*1.6);
@@ -267,12 +273,16 @@ export const SCRAPE_FILM = HEAD + '#define FILM\n' + SCRAPE_;
 export const SCRAPE_SHEET = HEAD + SCRAPE_;
 export const SCRAPE_GROUND = HEAD + '#define GROUND\n' + SCRAPE_;
 
+// Onto a grid k times as fine. What the source does not cover stays as it is.
 export const COPY = HEAD + `
-uniform sampler2D T0, T1, T2; uniform ivec2 M;
+uniform sampler2D T0, T1, T2; uniform ivec2 M; uniform float k;
 layout(location=0) out vec4 a; layout(location=1) out vec4 b; layout(location=2) out vec4 c;
-void main(){ ivec2 p=ivec2(gl_FragCoord.xy);
-  if(any(greaterThanEqual(p,M))){ a=b=c=vec4(0); return; }
-  a=texelFetch(T0,p,0); b=texelFetch(T1,p,0); c=texelFetch(T2,p,0); }`;
+vec4 at(sampler2D t, ivec2 i, vec2 f){ ivec2 j=min(i+1,M-1), o=max(i,ivec2(0));
+  return mix(mix(texelFetch(t,o,0),texelFetch(t,ivec2(j.x,o.y),0),f.x), mix(texelFetch(t,ivec2(o.x,j.y),0),texelFetch(t,j,0),f.x), f.y); }
+void main(){ vec2 p=gl_FragCoord.xy*k, i=floor(p-.5), f=p-.5-i;
+  if(any(greaterThanEqual(p,vec2(M)))) discard;
+  if(k==1.) f=vec2(0);
+  ivec2 o=ivec2(i); a=at(T0,o,f); b=at(T1,o,f); c=at(T2,o,f); }`;
 
 // Kubelka-Munk: each layer's reflectance and transmittance from its absorption and scattering.
 // With bake set it writes the finished color and relief, which becomes the ground for a new medium.
@@ -285,7 +295,7 @@ void km(vec3 K, vec3 S, out vec3 R, out vec3 T){
 }
 void main(){ q=ivec2(gl_FragCoord.xy); vec4 a=F(A,ivec2(0));
   vec3 k=F(P0,ivec2(0)).rgb, s=F(P1,ivec2(0)).rgb, dk=F(D0,ivec2(0)).rgb, ds=F(D1,ivec2(0)).rgb, R, T;
-  km(k+dk,s+ds,R,T);
+  km(k+dk,s+ds,R,T); if(bad(vec4(R+T,a.x))){ R=vec3(0); T=vec3(1); a=vec4(0); }
   if(bake==1){ vec4 b=F(B,ivec2(0)); oR=vec4(R+T*T*b.rgb/(1.-b.rgb*R), medium==3&&a.x>.01 ? -abs(b.a)-a.x*.6 : b.a); return; }
   oR=vec4(R,a.x); oT=vec4(T,a.y);
 }`;

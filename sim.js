@@ -13,7 +13,7 @@ export const MEDIA = {
 };
 
 // diffuse reflectance of the bare sheet, linear
-const SHEET = { light:[.925,.91,.87], dark:[.0098,.0100,.0112] };
+export const SHEET = { light:[.925,.91,.87], dark:[.0098,.0100,.0112] };
 
 const lin = x => x<=.04045 ? x/12.92 : ((x+.055)/1.055)**2.4;
 // Absorption and scattering from the color a unit layer shows over white and over black
@@ -28,27 +28,57 @@ export function pigment(hex, opacity, gran){
   return { K:[...K,1], S:[...S,gran], hex };
 }
 
+const MOST=2.5;                                  // the grid may grow to this many times the cells asked for, then it gets coarser
+
 export class Sheet {
-  undoStack=[]; sheets={}; m=MEDIA.watercolor; kind=0; blank=true; theme='light';
-  tilt=[0,0]; quality=1; tick=0; dryLeft=0; w=0; h=0;
-  // Renderers provide: resize, papers, wipe(rgb), layers(), putLayers(l), drop(l), bake, stampPass, stepPass, draw,
-  // getGround, putGround, destroy
+  sheets={}; m=MEDIA.watercolor; kind=0; blank=true; theme='light';
+  tilt=[0,0]; quality=1; tick=0; dryLeft=0; w=0; h=0; scale=0;
+  // Renderers provide: pixels (most the canvas may have), side (longest), alloc(w,h), view, papers, wipe(rgb), layers(full),
+  // putLayers(l), drop(l), bake, dried, ground, putGround, stampPass, stepPass, draw, destroy
   snapshot(){ return {l:this.layers(),m:this.m,kind:this.kind,blank:this.blank}; }
   load(s){ this.clear(); this.m=s.m; this.blank=s.blank; if(s.kind!==this.kind){ this.kind=s.kind; this.papers(); } this.putLayers(s.l); this.drop(s.l); }
   clear(){ this.wipe(SHEET[this.theme]); this.dryLeft=0; this.blank=true; }
-  mark(){ this.undoStack.push(this.snapshot()); if(this.undoStack.length>4) this.drop(this.undoStack.shift().l); }
-  undo(){ const s=this.undoStack.pop(); if(s) this.load(s); return !!s; }
+  // The window got this size. The sheet may be larger: shrinking the window never crops a painting.
+  resize(cssW,cssH,dpr,cells){
+    const c=this.canvas, W=this.cssW=Math.max(1,cssW||1), H=this.cssH=Math.max(1,cssH||1); this.cells=cells;
+    this.dpr=Math.min(dpr,Math.sqrt(this.pixels/(W*H)),this.side/Math.max(W,H)); c.width=Math.max(1,Math.round(W*this.dpr)); c.height=Math.max(1,Math.round(H*this.dpr));
+    if(!this.grid()) this.view(); this.papers();
+  }
+  // A grid that covers the window, everything painted and W by H css pixels. True if it changed; the papers are due then.
+  // What is on the sheet moves along, wet as it is.
+  grid(W=0,H=0){
+    const fresh=!this.scale||this.blank&&!Object.keys(this.sheets).length, had=!fresh&&(n=>(n-.99)/this.scale);
+    W=Math.max(W,this.cssW,had&&had(this.w)); H=Math.max(H,this.cssH,had&&had(this.h));
+    const s=Math.min(fresh?Math.min(1,Math.sqrt(this.cells/(this.cssW*this.cssH))):this.scale,Math.sqrt(MOST*this.cells/(W*H)),4096/Math.max(W,H)), w=Math.max(4,Math.ceil(W*s)), h=Math.max(4,Math.ceil(H*s));
+    if(w===this.w&&h===this.h&&s===this.scale) return false;
+    const {blank,dryLeft}=this, old=!blank&&this.layers(true); this.w=w; this.h=h; this.scale=s; this.alloc(w,h); this.clear();
+    if(old){ this.putLayers(old); this.drop(old); this.blank=false; this.dryLeft=dryLeft; }
+    return true;
+  }
   // Light and dark sheets are two sheets; both keep their painting.
   setTheme(t){
     if(t===this.theme) return; const old=this.theme;
-    if(!this.blank) this.sheets[old]=this.snapshot();
-    this.undoStack.forEach(s=>this.drop(s.l)); this.undoStack=[]; this.theme=t;
-    if(this.sheets[t]){ this.load(this.sheets[t]); delete this.sheets[t]; } else this.clear();
+    if(!this.blank) this.sheets[old]=this.snapshot(); this.theme=t;
+    const s=this.sheets[t]; if(s){ delete this.sheets[t]; this.load(s); } else this.clear();
+  }
+  // A dried copy of the painting, null if there is none: {data: r,g,b and relief of every cell, w, h, scale, kind}.
+  // ground(), of the renderers, does the same without making the painter wait.
+  groundNow(){ return this.blank?null:{...this.dried(),kind:this.kind}; }
+  // Puts such a copy on the sheet instead of what is there.
+  restore(g){
+    if(!(g?.w>0&&g.h>0&&g.scale>0&&g.data?.length>=g.w*g.h*4)) throw Error('This is not a painting.');
+    this.clear(); this.kind=g.kind===2?2:0; this.grid((g.w-.99)/g.scale,(g.h-.99)/g.scale); this.papers(); this.putGround(g); this.blank=false;
+  }
+  // Takes over both sheets of another renderer. They arrive dry; the other one keeps what it has.
+  adopt(o){
+    const here=o.theme, away=Object.keys(o.sheets)[0], all=[[here,o.groundNow()]];
+    if(away){ o.setTheme(away); all.unshift([away,o.groundNow()]); o.setTheme(here); }
+    for(const [t,g] of all){ this.setTheme(t); if(g) this.restore(g); } this.tilt=o.tilt;
   }
   // An empty sheet takes on the surface that suits the tool.
   suit(name){ const k=MEDIA[name].paper; if(this.blank&&k!==this.kind){ this.kind=k; this.papers(); } }
   // Wet paint of another medium dries in place and becomes the ground for this one.
-  begin(name){ const m=MEDIA[name]; if(m!==this.m){ if(!this.blank) this.bake(); this.m=m; } this.blank=false; }
+  begin(name){ const m=MEDIA[name]; if(this.blank&&this.grid()) this.papers(); if(m!==this.m){ if(!this.blank) this.bake(); this.m=m; } this.blank=false; }
   // segs: [{x0,y0,x1,y1,r,dwell,weight,dry}] in cells
   stamp(segs, ink, {air=false, scrape=false, water=1, load=1, seed=Math.random()*99}={}){
     const m=this.m; segs=segs.filter(s=>s.r>0&&[s.x0,s.y0,s.x1,s.y1,s.r,s.dwell,s.weight,s.dry].every(v=>Math.abs(v)<1e5)); // also drops NaN
@@ -63,22 +93,14 @@ export class Sheet {
     this.stepPass({...m,medium:m.id,tilt:this.tilt.map(x=>x*m.tilt),k:n/m.steps,seed:this.tick++%997,dry:this.dryLeft>0?1:0},n);
     if(this.dryLeft>0) this.dryLeft--;
   }
-  // Move a painting from one renderer to the other. It arrives dry.
-  adopt(o){
-    const move=s=>{ if(!s.blank) s.bake(); return {...s.getGround(),kind:s.kind}; };
-    const other=Object.keys(o.sheets)[0], here=o.theme, was=o.blank?null:move(o), ps=[];
-    if(other){ o.setTheme(other); ps.push([other,move(o)]); } ps.push([here,was]);
-    for(const [t,g] of ps){ this.setTheme(t); if(g){ this.kind=g.kind; this.papers(); this.putGround(g); this.blank=false; } }
-    this.tilt=o.tilt;
-  }
 }
 
-// Bilinear resampling of a dried painting to another grid; the uncovered rest repeats the last cell's sheet color.
-export function resample({data,w,h,scale},W,H,S){
-  if(W===w&&H===h&&S===scale) return data;
+// Bilinear resampling of a layer to another grid. Cells it does not cover, or that hold no number, get the fill.
+export function resample({data,w,h,scale},W,H,S,fill){
   const out=new Float32Array(W*H*4), k=scale/S;
-  for(let y=0;y<H;y++){ const v=Math.min(h-1,Math.max(0,(y+.5)*k-.5)), j=Math.min(h-2,v|0), t=v-j;
-    for(let x=0;x<W;x++){ const u=Math.min(w-1,Math.max(0,(x+.5)*k-.5)), i=Math.min(w-2,u|0), s=u-i, a=(j*w+i)*4, b=a+w*4, o=(y*W+x)*4;
-      for(let c=0;c<4;c++) out[o+c]=(data[a+c]*(1-s)+data[a+4+c]*s)*(1-t)+(data[b+c]*(1-s)+data[b+4+c]*s)*t; } }
+  for(let y=0;y<H;y++){ const Y=(y+.5)*k, v=Math.min(h-1,Math.max(0,Y-.5)), j=v|0, t=v-j, down=j+1<h?w*4:0;
+    for(let x=0;x<W;x++){ const X=(x+.5)*k, u=Math.min(w-1,Math.max(0,X-.5)), i=u|0, s=u-i, a=(j*w+i)*4, r=i+1<w?4:0, b=a+down, o=(y*W+x)*4; let sum=0;
+      for(let c=0;c<4;c++) sum+=out[o+c]=(data[a+c]*(1-s)+data[a+r+c]*s)*(1-t)+(data[b+c]*(1-s)+data[b+r+c]*s)*t;
+      if(Y>=h||X>=w||!(Math.abs(sum)<1e6)) out.set(fill,o); } }
   return out;
 }
