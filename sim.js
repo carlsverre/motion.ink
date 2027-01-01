@@ -3,13 +3,10 @@
 // Time is in substeps, length in grid cells, film height in brush loads.
 export const MEDIA = {
   watercolor: { id:0, paper:0, steps:6, G:.11, relief:.05, sigma:.012, mu:.004, visc:.05, marB:0, pin:.26, ragged:1.2, damp:.75, finger:.3, tilt:.012,
-    mar:0, diff:.06, capD:.05, absorb:.0006, evap:.0005, evapEdge:60, evapS:.0016, settle:.0025, lift:.0025, lag:0, bDecay:.02, nucleate:0,
+    mar:0, diff:.06, capD:.05, absorb:.0006, evap:.0005, evapEdge:60, evapS:.0016, settle:.0025, lift:.0025, bDecay:.02,
     water:.55, load:1, surf:0, dwell:.035 },
-  acrylic: { id:1, paper:1, steps:10, G:.075, relief:.03, sigma:.009, mu:.022, visc:.12, marB:.0006, pin:.27, ragged:.1, damp:0, finger:0, tilt:.02,
-    mar:.045, diff:0, capD:0, absorb:0, evap:.000015, evapEdge:0, evapS:.01, settle:0, lift:0, lag:.012, bDecay:.004, nucleate:.0035,
-    water:.55, load:3.2, surf:.5, dwell:0 },
   ink: { id:2, paper:2, steps:8, G:.15, relief:.02, sigma:.004, mu:.002, visc:.06, marB:.05, pin:.03, ragged:2, damp:0, finger:.98, tilt:.008,
-    mar:.18, diff:.004, capD:0, absorb:0, evap:.0003, evapEdge:30, evapS:.02, settle:.0008, lift:.05, lag:0, bDecay:.012, nucleate:0,
+    mar:.18, diff:.004, capD:0, absorb:0, evap:.0003, evapEdge:30, evapS:.02, settle:.0008, lift:.05, bDecay:.012,
     water:.4, load:3, surf:.35, dwell:.22 },
   // Beeswax paste under a knife. It stays where it is put (still), so it needs no flow.
   wax: { id:3, paper:0, still:true, steps:0, tilt:0, water:0, load:1.5, surf:0, dwell:0 },
