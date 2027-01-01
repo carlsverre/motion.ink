@@ -308,5 +308,6 @@ if(gravity.can&&memory.get('gravity')==='1') addEventListener('touchend',e=>{ if
 prefers.addEventListener('change',e=>{ if(!memory.get('theme')) setTheme(e.matches?'dark':'light'); });
 if(!manual) setInterval(autosave,500);
 addEventListener('pagehide',saveNow); document.addEventListener('visibilitychange',()=>{ if(document.hidden) saveNow(); else wake(); });
+if(query.has('debug')) setInterval(()=>{ const e=sim.gl?.getError(); if(e) console.error('WebGL error',e); },1000);
 if(manual||query.has('debug')) window.pigment={get sim(){return sim},state,use,setTheme,setTilt,tick,strokes,setRenderer,rebuild,last};
 if(manual) sim.draw(); else requestAnimationFrame(frame);
