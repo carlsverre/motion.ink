@@ -93,9 +93,12 @@ pub extern "C" fn paper(kind: i32, scale: f32, dpr: f32) {
     for y in 0..s.vh { for x in 0..s.vw { s.fine[y * s.vw + x] = sheet_at((x as f32 + 0.5) / dpr, (y as f32 + 0.5) / dpr, kind).x(); } }
     touch();
 }
-/// Address of a layer, for snapshots: A, P0, P1, D0, D1, base
+/// Masked with tape: a wall, and nothing under it changes.
+#[inline(always)]
+fn taped(sheet: F4) -> bool { sheet.w() < -0.5 }
+/// Address of a layer, for snapshots and the mask: A, P0, P1, D0, D1, base, sheet
 #[no_mangle]
-pub extern "C" fn layer(i: i32) -> *mut F4 { let s = sim(); [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1, &mut s.base][i as usize].as_mut_ptr() }
+pub extern "C" fn layer(i: i32) -> *mut F4 { let s = sim(); [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1, &mut s.base, &mut s.sheet][i as usize].as_mut_ptr() }
 #[no_mangle]
 pub extern "C" fn image() -> *const u32 { sim().img.as_ptr() }
 /// Everything may have changed from outside: find the wet spans again, draw it all.
@@ -169,8 +172,9 @@ fn velocity(s: &mut Sim, p: &Params) {
             let one = |v: f32, lap: f32, hf: f32, dp: f32, db: f32, f: f32, t: f32|
                 (v + p.visc * lap + dp + t + p.mar_b * db / (hf + 0.15) + f / (hf + 0.2))
                     / (1. + 3. * p.mu / (hf * hf + 0.002) + (hf * (6.5 * p.g + 52. * p.sigma) - 1.).max(0.));
-            let nx = if xr == 0 { 0. } else { one(v.x(), lap.x(), 0.5 * (cx + rx), pc - pr, c.z() - r.z(), fx, p.tilt_x) };
-            let ny = if yd == 0 { 0. } else { one(v.y(), lap.y(), 0.5 * (cx + ux), pc - pu, c.z() - u.z(), fy, p.tilt_y) };
+            let (tc, tr, td) = (taped(hc), taped(hr), taped(hu));
+            let nx = if xr == 0 || tc || tr { 0. } else { one(v.x(), lap.x(), 0.5 * (cx + rx), pc - pr, c.z() - r.z(), fx, p.tilt_x) };
+            let ny = if yd == 0 || tc || td { 0. } else { one(v.y(), lap.y(), 0.5 * (cx + ux), pc - pu, c.z() - u.z(), fy, p.tilt_y) };
             s.v2[i] = F4::new(gate(nx, force, c, r, hc.y(), hr.y(), s.base[i], s.base[i + xr]), gate(ny, force, c, u, hc.y(), hu.y(), s.base[i], s.base[i + yd]), fx * 0.93, fy * 0.93);
         }
     }
@@ -223,8 +227,9 @@ fn transport(s: &mut Sim, p: &Params) {
             let (right, down);
             let a = s.a[i];
             if a.is_zero() && s.a[i + xr].is_zero() && s.a[i + yd].is_zero() { right = [F4::ZERO; 3]; down = [F4::ZERO; 3]; } else {
-                right = if xr == 0 { [F4::ZERO; 3] } else { flux(s, p, i - (x > 0) as usize, i, i + 1, i + if x + 2 < w { 2 } else { 1 }, v.x()) };
-                down = if yd == 0 { [F4::ZERO; 3] } else { flux(s, p, i - yu, i, i + w, i + if y + 2 < h { 2 * w } else { w }, v.y()) };
+                let tape = taped(s.sheet[i]);
+                right = if xr == 0 || tape || taped(s.sheet[i + 1]) { [F4::ZERO; 3] } else { flux(s, p, i - (x > 0) as usize, i, i + 1, i + if x + 2 < w { 2 } else { 1 }, v.x()) };
+                down = if yd == 0 || tape || taped(s.sheet[i + w]) { [F4::ZERO; 3] } else { flux(s, p, i - yu, i, i + w, i + if y + 2 < h { 2 * w } else { w }, v.y()) };
             }
             let up = above[x];
             let na = (a + left[0] - right[0] + up[0] - down[0]).max(F4::ZERO);
@@ -274,6 +279,7 @@ fn react(s: &mut Sim, p: &Params) {
             if s.a[i].is_zero() && p0.is_zero() { continue; }
             let (mut ax, mut ay, mut az) = (s.a[i].x(), s.a[i].y(), s.a[i].z());
             let hs = s.sheet[i];
+            if taped(hs) { continue; }
             let edge = if ax > 0. {
                 let ex = ((x as f32 + 0.5) * sx - 0.5).clamp(0., s.ew as f32 - 1.);
                 let (j, tx) = (ex as usize, ex.fract());
@@ -343,6 +349,7 @@ pub extern "C" fn stamp() {
         for x in x0..x1 {
             let i = y * w + x;
             let hs = s.sheet[i];
+            if taped(hs) { continue; }
             let (mut e, mut cov, mut px, mut py) = (0f32, 0f32, 0f32, 0f32);
             let ax = s.a[i].x();
             let mut blade = 0f32;
@@ -443,6 +450,7 @@ pub extern "C" fn scrape(br: f32, bg: f32, bb: f32) {
         for x in x0..x1 {
             let i = y * w + x;
             let hx = s.sheet[i].x();
+            if taped(s.sheet[i]) { continue; }
             let (mut hit, mut keep, mut burr, mut wx, mut wy) = (0f32, 1f32, 0f32, 0f32, 0f32);
             for j in 0..n {
                 let (g, q) = (p.seg[j], p.sr[j]);
@@ -467,7 +475,8 @@ pub extern "C" fn scrape(br: f32, bg: f32, bb: f32) {
             let left = keep.powf(hit) * (1. - burr) + burr * (1. + 0.12 * hit.min(1.));
             let pull = 0.6 * (hit * 3.).min(1.) * (1. - burr);
             let (fx, fy) = ((x as i32 - wx.round() as i32).clamp(ox as i32, ex as i32 - 1) as usize - ox, (y as i32 - wy.round() as i32).clamp(oy as i32, ey as i32 - 1) as usize - oy);
-            let f = fy * cw + fx;
+            let mut f = fy * cw + fx;
+            if taped(s.sheet[(fy + oy) * w + fx + ox]) { f = (y - oy) * cw + x - ox; }
             let a = s.a[i];
             let cover = if p.medium == 3. { smooth(0.02, 0.2, a.x()) } else { 0. };
             let na = a.mix(oa[f], pull) * left;

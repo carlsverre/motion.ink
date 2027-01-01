@@ -14,8 +14,9 @@
 html,body{margin:0;height:100%;overflow:hidden;background:var(--sheet);color:var(--ink);font:14px/1.5 ui-sans-serif,system-ui,sans-serif;overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #c{position:fixed;inset:0;touch-action:none;cursor:none}
 canvas{display:block;width:100%;height:100%}
+#tape{position:absolute;inset:0;pointer-events:none}
 #ring{position:fixed;left:0;top:0;border:1px solid var(--ink);border-radius:50%;pointer-events:none;opacity:0}
-#bar{--b:min(36px,calc((100vw - 54px)/10));position:fixed;left:0;top:0;display:flex;align-items:center;padding:4px;border-radius:99px;background:color-mix(in srgb,var(--sheet) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+#bar{--b:min(36px,calc((100vw - 46px)/11));position:fixed;left:0;top:0;display:flex;align-items:center;padding:4px;border-radius:99px;background:color-mix(in srgb,var(--sheet) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
   box-shadow:0 0 0 1px var(--line),0 4px 18px #0000001a;opacity:0;transition:opacity .2s;z-index:2;
   scroll-margin:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 #bar.ready{opacity:1}

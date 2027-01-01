@@ -25,7 +25,9 @@ export class CpuSheet extends Sheet {
     else this.x.set_view(c.width,c.height,view);
     this.papers();
   }
-  papers(){ this.set({medium:this.m.id}); this.x.paper(this.kind,this.scale,this.dpr); }
+  papers(){ this.set({medium:this.m.id}); this.x.paper(this.kind,this.scale,this.dpr); if(this.mask?.length===this.w*this.h) this.setMask(this.mask); }
+  // mask: one byte per cell, 1 under tape; null takes all of it off
+  setMask(mask){ this.mask=mask; const s=this.layer(6); for(let i=0,j=3;j<s.length;i++,j+=4){ const v=s[j]<-.5?s[j]+2:s[j]; s[j]=mask?.[i]?v-2:v; } }
   layer(i){ return new Float32Array(this.x.memory.buffer,this.x.layer(i),this.w*this.h*4); }
   layers(){ return {w:this.w,h:this.h,d:this.blank?null:[0,1,2,3,4,5].map(i=>this.layer(i).slice())}; }
   putLayers(l){ if(!l.d) return; const W=this.w*4, n=Math.min(l.w,this.w)*4;
