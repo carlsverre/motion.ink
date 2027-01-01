@@ -207,7 +207,7 @@ function follow(){ gravity.seen=false; setGravity('sensor'); memory.set('gravity
 async function toggleGravity(){
   if(gravity.mode!=='off'){ memory.set('gravity',0); return setGravity('off'); }
   if(!gravity.can) return setGravity('hand');
-  try{ if(await allowed()) follow(); else setGravity('off','Motion access was refused. Close this tab, open it again and allow it'); }
+  try{ if(await allowed()) follow(); else setGravity('off',self!==top?'Motion access is blocked inside another page, open this one in its own tab':'Motion access was refused. Quit the browser app fully, open it again, tap here and allow it'); }
   catch(e){ console.warn('Motion sensor:',e.message); setGravity('off','Could not ask for motion access, tap once more'); }
 }
 function byHand(x,y){ if(!x&&!y) return setGravity('off'); const l=Math.max(1,Math.hypot(x,y)); gravity.hand=[x/l,y/l]; setGravity('hand'); }
@@ -223,7 +223,7 @@ function pulled(e){ const g=e.accelerationIncludingGravity; if(g?.x==null||perfo
 let drag=null; pad.onpointerdown=e=>{ try{ pad.setPointerCapture(e.pointerId); }catch{} drag={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false}; };
 pad.onpointermove=e=>{ if(e.pointerId!==drag?.id||!e.buttons) return; if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<12) return; drag.moved=true;
   const b=pad.getBoundingClientRect(), x=(e.clientX-b.x-18)/44, y=(e.clientY-b.y-18)/44; byHand(...(Math.hypot(x,y)<.15?[0,0]:[x,y])); };
-pad.onclick=async()=>{ const d=drag?.moved; drag=null; if(!d) await toggleGravity(); tell(pad,gravity.note?5000:touch?1600:0); };
+pad.onclick=async()=>{ const d=drag?.moved; drag=null; if(!d) await toggleGravity(); tell(pad,gravity.note?9000:touch?1600:0); };
 pad.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); toggleGravity(); } };
 
 // Painting
@@ -343,9 +343,7 @@ function frame(now){
 await start(); sheetTape(); const prefers=matchMedia('(prefers-color-scheme:dark)'), first=query.get('tool');
 if(!query.has('fresh')) for(const t of ['light','dark']) try{ last[t]=await recall(t); }catch(e){ console.warn('No stored painting:',e?.message); }
 setTheme(query.get('theme')??memory.get('theme')??(prefers.matches?'dark':'light')); use(TOOLS.some(t=>t[0]===first)?first:'watercolor'); setGravity('off'); place(); bar.classList.add('ready');
-if(gravity.can&&memory.get('gravity')==='1'){                  // it was on last time: take it up again at the first tap that iOS accepts
-  const again=async e=>{ if(gravity.mode!=='off'||pad.contains(e.target)) return stop(); try{ if(await allowed()){ if(gravity.mode==='off') follow(); } stop(); }catch{} };
-  const stop=()=>['touchend','click'].forEach(t=>removeEventListener(t,again,true)); if(asks) ['touchend','click'].forEach(t=>addEventListener(t,again,true)); else follow(); }
+if(gravity.can&&memory.get('gravity')==='1') allowed().then(ok=>{ if(ok&&gravity.mode==='off') follow(); },()=>{});   // on last time: again, if that needs no question. Only the button asks, a stray Cancel lasts until the browser quits
 prefers.addEventListener('change',e=>{ if(!memory.get('theme')) setTheme(e.matches?'dark':'light'); });
 if(!manual) setInterval(autosave,500);
 addEventListener('pagehide',saveNow); document.addEventListener('visibilitychange',()=>{ if(document.hidden) saveNow(); else wake(); });

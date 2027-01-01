@@ -52,7 +52,7 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke
 #tilt::before{content:'';position:absolute;inset:7px;border-radius:50%;box-shadow:inset 0 0 0 1.2px currentColor;opacity:.4}
 #tilt.off{color:color-mix(in srgb,var(--ink) 40%,transparent)}
 #tilt.off::after{content:'';position:absolute;width:26px;height:1.5px;background:currentColor;transform:rotate(-45deg)}
-#label{position:fixed;left:0;top:0;z-index:3;opacity:0;transition:opacity .15s;pointer-events:none;white-space:nowrap;font-size:13px;line-height:22px;background:var(--sheet);box-shadow:0 0 0 1px var(--line);padding:2px 10px;border-radius:99px}
+#label{position:fixed;left:0;top:0;width:max-content;z-index:3;opacity:0;transition:opacity .15s;pointer-events:none;max-width:calc(100vw - 16px);font-size:13px;line-height:22px;background:var(--sheet);box-shadow:0 0 0 1px var(--line);padding:2px 10px;border-radius:99px}
 kbd{font:inherit;opacity:.5;margin-left:.6em}
 #fail{position:fixed;inset:0;display:none;place-items:center;padding:24px;text-align:center}
 @media(prefers-reduced-motion:reduce){#bar,#label{transition:none}}
