@@ -187,8 +187,10 @@ void main(){
     float soft=smoothstep(r,tool==1?0.:r-1.6,dist);
     if(paste>0.){                                              // a knife: grooves along the way, a ridge at its ends, breaking up as it empties
       float side=dot(y,vec2(-u.y,u.x)), run=s.y+t;
-      float g1=vn(vec2(side*.42+seed,run*.012)), g2=vn(vec2(side*1.3-seed,run*.03+7.));
-      float b=s.z*(.4+.65*g1+.4*g2+.55*smoothstep(.78,.95,abs(side)/r)*vn(vec2(run*.09,seed+sign(side)*5.))) - s.w*(.25+.55*g2+.35*h.x) - .1*h.x;
+      // dry paste: broad and fine grooves, crumbly grain, and it catches on the tooth before it fills it
+      float g1=vn(vec2(side*min(.3,7./r)+seed,run*.008)), g2=vn(vec2(side*.55-seed,run*.02+7.)), g3=.5*vn(vec2(side*1.5+seed,run*.16))+.5*vn(x/1.9+seed);
+      float grip=.48*h.x+.34*g3+.18*g2, need=.24+.2*g1+.1*smoothstep(8.,60.,r)+.5*s.w;
+      float b=s.z*(.16+.3*g1+.34*g2+.3*g3+.5*smoothstep(.8,.96,abs(side)/r)*vn(vec2(run*.09,seed+sign(side)*5.)))*(.07*smoothstep(need-.2,need-.05,grip)+.93*smoothstep(need-.05,need+.06,grip));   // a thin veil in the gaps
       if(soft>cov) blade=b; cov=max(cov,soft); continue;
     }
     float ch=sqrt(max(r*r-off*off,.01));
@@ -213,8 +215,7 @@ void main(){
   if(paste>0.){
     if(cov>0.){
       float w0=a.x, w1, m=1.;
-      if(load>0.){ if(blade>.03){ w1=mix(w0,max(blade,w0*.45),cov*.8); m=max(.45*cov,1.-smoothstep(0.,.05,w0)); p0=mix(p0*(w1/max(w0,1e-4)),vec4(K.rgb,K.a)*load*w1,m); p1=mix(p1*(w1/max(w0,1e-4)),S*load*w1,m); a.x=w1; } }
-      else { w1=min(w0,mix(w0,.012+.05*max(0.,vn(x/2.6)-.45),cov)); p0*=w1/max(w0,1e-4); p1*=w1/max(w0,1e-4); a.x=w1; } // scrape back
+      if(blade>.008){ w1=mix(w0,max(blade,w0*.45),cov*.8); m=max(.45*cov,1.-smoothstep(0.,.05,w0)); p0=mix(p0*(w1/max(w0,1e-4)),vec4(K.rgb,K.a)*load*w1,m); p1=mix(p1*(w1/max(w0,1e-4)),S*load*w1,m); a.x=w1; }
     }
   } else if(tool==0){
     float dw=water*e*max(0.,1.-a.x/(medium==0?1.5:2.2));
@@ -227,6 +228,44 @@ void main(){
 }`;
 export const STAMP = HEAD + STAMP_;
 export const STAMP_FORCE = HEAD + '#define FORCE\n' + STAMP_;
+
+// A palette knife scraping: it takes off what lies on the sheet, film first, then what has dried, and drags some of it along.
+// Peaks come clean, the tooth and the knife's nicks keep a residue, and a burr is left at its ends. Compiled for each group of layers.
+const SCRAPE_ = NOISE + `
+uniform sampler2D A, P0, P1, D0, D1, H, B; uniform vec4 seg[16], sr[16]; uniform int count, medium; uniform float seed; uniform vec3 bare;
+#ifdef FILM
+layout(location=0) out vec4 oA; layout(location=1) out vec4 o0; layout(location=2) out vec4 o1;
+#elif defined(GROUND)
+out vec4 oB;
+#else
+layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
+#endif
+void main(){
+  q=ivec2(gl_FragCoord.xy); vec2 x=vec2(q)+.5, way=vec2(0); float hit=0., keep=1., burr=0., h=F(H,ivec2(0)).x;
+  for(int i=0;i<count;i++){
+    vec4 g=seg[i], s=sr[i]; vec2 d=g.zw-g.xy; float L=length(d); vec2 u=L>1e-3?d/L:vec2(1,0), y=x-g.xy;
+    float r=s.x, t=dot(y,u), side=dot(y,vec2(-u.y,u.x)); if(abs(side)>=r||t<-r||t>L+r) continue;
+    float ch=sqrt(max(r*r-side*side,.01)), pass=max(0.,min(L,t+ch)-max(s.z>.5?t-ch:0.,t-ch))/(2.*ch); if(pass<=0.) continue;
+    float run=s.y+t, g1=vn(vec2(side*min(.45,9./r)+seed,run*.006)), g2=vn(vec2(side*1.3-seed,run*.03));
+    hit+=pass; burr=max(burr,smoothstep(.84,.97,abs(side)/r)*step(3.,r)); way+=u*min(L,9.);
+    keep=min(keep, mix(.02,.8,smoothstep(.3,.85,1.-h+.25*(vn(x/1.7)-.5)+.25*(.7-s.w)))+.5*smoothstep(.62,.85,g1*.6+g2*.4)*(1.2-s.w));
+  }
+  keep=clamp(keep,.02,.95); float left=pow(keep,hit)*(1.-burr)+burr*(1.+.12*min(hit,1.)), pull=.6*min(1.,hit*3.)*(1.-burr); ivec2 from=-ivec2(round(way));
+  vec4 a=F(A,ivec2(0)); float cover=medium==3?smoothstep(.02,.2,a.x):0.;     // a coat of wax is taken off before what lies under it
+#ifdef FILM
+  oA=a; o0=F(P0,ivec2(0)); o1=F(P1,ivec2(0));
+  if(hit>0.){ vec4 b=F(A,from); oA.xzw=mix(a,b,pull).xzw*left; o0=mix(o0,F(P0,from),pull)*left; o1=mix(o1,F(P1,from),pull)*left; }
+#elif defined(GROUND)
+  oB=F(B,ivec2(0));
+  if(hit>0.){ float stay=mix(min(1.,pow(mix(keep,1.,.3),hit)),1.,max(cover,burr)); vec4 b=F(B,from); oB=mix(oB,b,pull*.5*(1.-cover)); oB=vec4(mix(bare,oB.rgb,stay),oB.a*stay); }
+#else
+  o0=F(D0,ivec2(0)); o1=F(D1,ivec2(0));
+  if(hit>0.){ float stay=min(1.,pow(mix(keep,1.,.15),hit)+burr); o0=mix(o0,F(D0,from),pull*.5)*stay; o1=mix(o1,F(D1,from),pull*.5)*stay; }
+#endif
+}`;
+export const SCRAPE_FILM = HEAD + '#define FILM\n' + SCRAPE_;
+export const SCRAPE_SHEET = HEAD + SCRAPE_;
+export const SCRAPE_GROUND = HEAD + '#define GROUND\n' + SCRAPE_;
 
 export const COPY = HEAD + `
 uniform sampler2D T0, T1, T2; uniform ivec2 M;
@@ -283,7 +322,7 @@ void main(){
   vec3 hv=normalize(l+vec3(0,0,1)); vec2 rf=2.*n.xy*n.z;
   float gloss=pow(max(dot(n,hv),0.),70.)*.35;
   float sky=smoothstep(.05,.5,dot(rf,normalize(vec2(-.6,-.8))))*.07;
-  c += wet*(gloss+sky)*(1.-wax) + wax*.07*pow(max(dot(n,hv),0.),12.);   // wax has a satin sheen
+  c += wet*(gloss+sky)*(1.-wax) + wax*.018*pow(max(dot(n,hv),0.),8.);   // dry wax is nearly matte
   c = max(c,0.); c = mix(12.92*c, 1.055*pow(c,vec3(1./2.4))-.055, step(.0031308,c));
   float dn=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453);
   o=vec4(c+(dn-.5)/255.,1);

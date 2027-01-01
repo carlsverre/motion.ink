@@ -36,7 +36,7 @@ export class CpuSheet extends Sheet {
   bake(){ this.set({medium:this.m.id}); this.x.bake(); }
   getGround(){ return {data:this.layer(5).slice(),w:this.w,h:this.h,scale:this.scale}; }
   putGround(g){ this.layer(5).set(resample(g,this.w,this.h,this.scale)); this.x.touch(); }
-  stampPass(u){ this.set(u); this.x.stamp(); }
+  stampPass(u){ this.set(u); if(u.tool===2) this.x.scrape(...u.bare); else this.x.stamp(); }
   stepPass(u,n){ this.set(u); this.x.step(n); }
   draw(){
     this.set({medium:this.m.id}); const rows=this.x.draw(); if(!rows) return;

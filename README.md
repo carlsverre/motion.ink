@@ -3,26 +3,26 @@
 A blank sheet that behaves like one: watercolor, alcohol ink and cold wax, simulated in the browser.
 No framework, no build for the page. Serve the folder with `python3 serve.py` or any static server.
 
-One small toolbar: tools, size, color, gravity, undo and the rest. Drag it by its grip, double click the grip to put it back.
+One small toolbar: tools, size, color, gravity and the rest. There is no undo; scrape it off instead. Drag it by its grip, double click the grip to put it back.
 Colors made with `+` stay on the palette. The painting is kept in the browser and comes back, dry, after a reload.
 
 | Key | | Key | |
 | --- | --- | --- | --- |
-| `1` `2` `3` `4` | brush, ink, cold wax, air | `d` | dry now |
+| `1` ... `6` | watercolor, ink, clear alcohol, cold wax, scrape, air | `d` | dry now |
 | `[` `]`, wheel | size | `n` | new sheet |
 | arrows, `0`, `g` | tilt the sheet, level it, gravity on or off | `s` | export PNG |
-| `Ctrl Z` | undo, four steps | `l` | dark or light sheet |
+| `z` | last sheet back, after `n` | `l` | dark or light sheet |
 | | | `r` | hardware or software rendering |
 
 Gravity: drag the puck to tilt the sheet, click or tap it for off and on. On a phone or tablet, on means the paint follows how the
 device is held (needs https; iOS asks for permission).
 
-Cold wax goes on with a knife and stays put. A new color covers the last one; "Scrape back", next to the colors, brings the one
-below up again. Water beads on wax; alcohol dissolves it a little and carries its color along.
+Cold wax goes on with a knife and stays put. A new color covers the last one. The scraper is a palette knife: it takes off
+everything, wet or dry, pass by pass down to the sheet. Water beads on wax; alcohol dissolves it.
 
 ## How it works
 
-- `sim.js` media constants, pigment optics, sheets and undo. `gpu.js` + `shaders.js`: hardware renderer (WebGL 2, 32-bit float).
+- `sim.js` media constants, pigment optics, sheets. `gpu.js` + `shaders.js`: hardware renderer (WebGL 2, 32-bit float).
 - `cpu.js` + `soft/`: software renderer, the same equations in Rust, compiled to `soft.wasm` (`./build.sh`). Used when there is no graphics chip.
   A change to the physics has to be made in both `shaders.js` and `soft/src/lib.rs`.
 - `main.js`: input, toolbar, loop. `store.js`: the kept painting (IndexedDB).

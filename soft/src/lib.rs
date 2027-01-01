@@ -354,15 +354,16 @@ pub extern "C" fn stamp() {
                 let (qx, qy) = (x as f32 + 0.5 - g[0], y as f32 + 0.5 - g[1]);
                 let r = q[0] * (1. + 0.16 * (hs.y() - 0.5) + 0.1 * (hs.x() - 0.5));
                 let (t, side) = (qx * ux + qy * uy, qy * ux - qx * uy);
-                let c = t.clamp(0., len);
+                let c = t.max(0.).min(len);
                 let dist = ((qx - ux * c).powi(2) + (qy - uy * c).powi(2)).sqrt();
                 if dist > r { continue; }
                 let soft = 1. - smooth(if air { 0. } else { r - 1.6 }, r, dist);
                 if paste {
                     let run = q[1] + t;
-                    let (g1, g2) = (noise(side * 0.42 + p.seed, run * 0.012), noise(side * 1.3 - p.seed, run * 0.03 + 7.));
-                    let ridge = 0.55 * smooth(0.78, 0.95, side.abs() / r) * noise(run * 0.09, p.seed + side.signum() * 5.);
-                    let b = q[2] * (0.4 + 0.65 * g1 + 0.4 * g2 + ridge) - q[3] * (0.25 + 0.55 * g2 + 0.35 * hs.x()) - 0.1 * hs.x();
+                    let (g1, g2, g3) = (noise(side * (7. / r).min(0.3) + p.seed, run * 0.008), noise(side * 0.55 - p.seed, run * 0.02 + 7.), 0.5 * noise(side * 1.5 + p.seed, run * 0.16) + 0.5 * noise((x as f32 + 0.5) / 1.9 + p.seed, (y as f32 + 0.5) / 1.9 + p.seed));
+                    let (grip, need) = (0.48 * hs.x() + 0.34 * g3 + 0.18 * g2, 0.24 + 0.2 * g1 + 0.1 * smooth(8., 60., r) + 0.5 * q[3]);
+                    let ridge = 0.5 * smooth(0.8, 0.96, side.abs() / r) * noise(run * 0.09, p.seed + side.signum() * 5.);
+                    let b = q[2] * (0.16 + 0.3 * g1 + 0.34 * g2 + 0.3 * g3 + ridge) * (0.07 * smooth(need - 0.2, need - 0.05, grip) + 0.93 * smooth(need - 0.05, need + 0.06, grip));
                     if soft > cov { blade = b; }
                     cov = cov.max(soft);
                     continue;
@@ -386,18 +387,10 @@ pub extern "C" fn stamp() {
             }
             if cov == 0. { continue; }
             if paste {
-                let w1;
-                if p.load > 0. {
-                    if blade <= 0.03 { continue; }
-                    w1 = ax + (blade.max(ax * 0.45) - ax) * cov * 0.8;
-                    let (m, keep) = ((0.45 * cov).max(1. - smooth(0., 0.05, ax)), w1 / ax.max(1e-4));
-                    s.p0[i] = (s.p0[i] * keep).mix(kk * w1, m); s.p1[i] = (s.p1[i] * keep).mix(ss * w1, m);
-                } else {
-                    let rest = 0.012 + 0.05 * (noise((x as f32 + 0.5) / 2.6, (y as f32 + 0.5) / 2.6) - 0.45).max(0.);
-                    w1 = ax.min(ax + (rest - ax) * cov);
-                    let keep = w1 / ax.max(1e-4);
-                    s.p0[i] = s.p0[i] * keep; s.p1[i] = s.p1[i] * keep;
-                }
+                if blade <= 0.008 { continue; }
+                let w1 = ax + (blade.max(ax * 0.45) - ax) * cov * 0.8;
+                let (m, keep) = ((0.45 * cov).max(1. - smooth(0., 0.05, ax)), w1 / ax.max(1e-4));
+                s.p0[i] = (s.p0[i] * keep).mix(kk * w1, m); s.p1[i] = (s.p1[i] * keep).mix(ss * w1, m);
                 s.a[i] = F4::new(w1, 0., 0., 0.);
                 hit_span = (hit_span.0.min(x as i32), x as i32 + 1);
                 continue;
@@ -421,6 +414,76 @@ pub extern "C" fn stamp() {
             hit_span = (hit_span.0.min(x as i32), x as i32 + 1);
         }
         s.span[y] = join(s.span[y], hit_span);
+        s.dirty[y] = join(s.dirty[y], hit_span);
+    }
+}
+
+/// A palette knife scraping down to the bare sheet; see SCRAPE in shaders.js.
+#[no_mangle]
+pub extern "C" fn scrape(br: f32, bg: f32, bb: f32) {
+    let (s, p) = (sim(), par());
+    let (w, h, n) = (s.w, s.h, (p.count as usize).min(16));
+    let bare = F4::new(br, bg, bb, 0.);
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, 0f32, 0f32);
+    for i in 0..n { let (g, r) = (p.seg[i], p.sr[i][0] + 2.);
+        x0 = x0.min(g[0].min(g[2]) - r); y0 = y0.min(g[1].min(g[3]) - r); x1 = x1.max(g[0].max(g[2]) + r); y1 = y1.max(g[1].max(g[3]) + r); }
+    let (x0, y0, x1, y1) = (x0.max(0.) as usize, y0.max(0.) as usize, (x1.max(0.) as usize).min(w), (y1.max(0.) as usize).min(h));
+    if x0 >= x1 || y0 >= y1 { return; }
+    // what the knife drags along comes from the state before this tick
+    const M: usize = 148;
+    let (ox, oy) = (x0.saturating_sub(M), y0.saturating_sub(M));
+    let (ex, ey) = ((x1 + M).min(w), (y1 + M).min(h));
+    let cw = ex - ox;
+    let reach = (0..n).map(|i| { let g = p.seg[i]; ((g[2] - g[0]).powi(2) + (g[3] - g[1]).powi(2)).sqrt().min(9.) }).sum::<f32>() > 0.;
+    if !reach { return; }
+    let old = |q: &Vec<F4>| -> Vec<F4> { let mut o = Vec::with_capacity(cw * (ey - oy)); for y in oy..ey { o.extend_from_slice(&q[y * w + ox..y * w + ex]); } o };
+    let (oa, o0, o1, od0, od1, ob) = (old(&s.a), old(&s.p0), old(&s.p1), old(&s.d0), old(&s.d1), old(&s.base));
+    for y in y0..y1 {
+        let mut hit_span = (i32::MAX, 0);
+        for x in x0..x1 {
+            let i = y * w + x;
+            let hx = s.sheet[i].x();
+            let (mut hit, mut keep, mut burr, mut wx, mut wy) = (0f32, 1f32, 0f32, 0f32, 0f32);
+            for j in 0..n {
+                let (g, q) = (p.seg[j], p.sr[j]);
+                let (dx, dy) = (g[2] - g[0], g[3] - g[1]);
+                let len = (dx * dx + dy * dy).sqrt();
+                let (ux, uy) = if len > 1e-3 { (dx / len, dy / len) } else { (1., 0.) };
+                let (qx, qy) = (x as f32 + 0.5 - g[0], y as f32 + 0.5 - g[1]);
+                let (r, t, side) = (q[0], qx * ux + qy * uy, qy * ux - qx * uy);
+                if side.abs() >= r || t < -r || t > len + r { continue; }
+                let ch = (r * r - side * side).max(0.01).sqrt();
+                let pass = (len.min(t + ch) - if q[2] > 0.5 { t - ch } else { (t - ch).max(0.) }).max(0.) / (2. * ch);
+                if pass <= 0. { continue; }
+                let run = q[1] + t;
+                let (g1, g2) = (noise(side * (9. / r).min(0.45) + p.seed, run * 0.006), noise(side * 1.3 - p.seed, run * 0.03));
+                hit += pass;
+                if r >= 3. { burr = burr.max(smooth(0.84, 0.97, side.abs() / r)); }
+                wx += ux * len.min(9.); wy += uy * len.min(9.);
+                keep = keep.min(0.02 + 0.78 * smooth(0.3, 0.85, 1. - hx + 0.25 * (noise((x as f32 + 0.5) / 1.7, (y as f32 + 0.5) / 1.7) - 0.5) + 0.25 * (0.7 - q[3])) + 0.5 * smooth(0.62, 0.85, g1 * 0.6 + g2 * 0.4) * (1.2 - q[3]));
+            }
+            if hit <= 0. { continue; }
+            let keep = keep.clamp(0.02, 0.95);
+            let left = keep.powf(hit) * (1. - burr) + burr * (1. + 0.12 * hit.min(1.));
+            let pull = 0.6 * (hit * 3.).min(1.) * (1. - burr);
+            let (fx, fy) = ((x as i32 - wx.round() as i32).clamp(ox as i32, ex as i32 - 1) as usize - ox, (y as i32 - wy.round() as i32).clamp(oy as i32, ey as i32 - 1) as usize - oy);
+            let f = fy * cw + fx;
+            let a = s.a[i];
+            let cover = if p.medium == 3. { smooth(0.02, 0.2, a.x()) } else { 0. };
+            let na = a.mix(oa[f], pull) * left;
+            s.a[i] = F4::new(na.x(), a.y(), na.z(), na.w());
+            s.p0[i] = s.p0[i].mix(o0[f], pull) * left; s.p1[i] = s.p1[i].mix(o1[f], pull) * left;
+            let stay = ((keep + (1. - keep) * 0.15).powf(hit) + burr).min(1.);
+            s.d0[i] = s.d0[i].mix(od0[f], pull * 0.5) * stay; s.d1[i] = s.d1[i].mix(od1[f], pull * 0.5) * stay;
+            let stay = (keep + (1. - keep) * 0.3).powf(hit).min(1.);
+            let stay = stay + (1. - stay) * cover.max(burr);
+            let b = s.base[i].mix(ob[f], pull * 0.5 * (1. - cover));
+            s.base[i] = with_w(bare.mix(b, stay), b.w() * stay);
+            hit_span = (hit_span.0.min(x as i32), x as i32 + 1);
+        }
+        // the film only grows where there was some: the wet span already covers it, smears included
+        let wet = |x: &i32| !(s.a[y * w + *x as usize].is_zero() && s.p0[y * w + *x as usize].is_zero());
+        if hit_span.0 < hit_span.1 { if let Some(l) = (hit_span.0..hit_span.1).find(wet) { s.span[y] = join(s.span[y], (l, (hit_span.0..hit_span.1).rfind(wet).unwrap() + 1)); } }
         s.dirty[y] = join(s.dirty[y], hit_span);
     }
 }
@@ -521,7 +584,7 @@ pub extern "C" fn draw() -> u32 {
             let mut c = (r + t * t * sub / (F4::all(1.) - sub * r)) * (1. + (shade - 1.) * 0.85);
             c = c * (1. - (occ * 0.6).clamp(0., 0.45));
             let shine = wet.max(smooth(0.02, 0.2, bw) * 0.6) * (1. - waxy);
-            if waxy > 0. { let q = (nx * hx + ny * hy + nz * hz).max(0.); let q = q * q * q; let q = q * q; c = c + F4::all(waxy * 0.07 * q * q); }
+            if waxy > 0. { let q = (nx * hx + ny * hy + nz * hz).max(0.); let q = q * q * q; let q = q * q; c = c + F4::all(waxy * 0.018 * q * q.max(0.).sqrt()); }
             if shine > 0. {
                 let q = (nx * hx + ny * hy + nz * hz).max(0.);
                 let q = q * q; let q = q * q; let q = q * q; let q8 = q; let q = q * q; let q = q * q; let q = q * q; // ^64, then ^72

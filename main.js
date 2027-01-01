@@ -20,8 +20,8 @@ const ICON={
   dry:'<path d="M7 4c-2 2.5 2 4 0 6.5M12 4c-2 2.5 2 4 0 6.5M17 4c-2 2.5 2 4 0 6.5M4 15h16M4 19h16"/>',
 };
 const icon=n=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
-const TOOLS=[['watercolor','brush','Watercolor'],['ink','dropper','Alcohol ink'],['wax','knife','Cold wax'],['air','air','Blow air']];
-const CLEAR={watercolor:['drop','Clean water'],ink:['drop','Clear alcohol'],wax:['scrape','Scrape back']};
+const TOOLS=[['watercolor','brush','Watercolor'],['ink','dropper','Alcohol ink'],['alcohol','drop','Clear alcohol'],['wax','knife','Cold wax'],['scrape','scrape','Scrape'],['air','air','Blow air']];
+const MEDIUM={watercolor:'watercolor',ink:'ink',alcohol:'ink',wax:'wax'};    // scraper and air work on whatever is there
 const BASICS=[['Black','#1d1d20'],['Grey','#85868b'],['White','#f6f4ee'],['Brown','#7b4a2b'],['Red','#d93030'],['Orange','#ee7b22'],
   ['Yellow','#f7cf2e'],['Green','#3c9a4a'],['Teal','#1f9d9b'],['Blue','#2b55c4'],['Purple','#7a3fb0'],['Pink','#e8679a']];
 
@@ -29,7 +29,8 @@ const fail=m=>{ $('#fail').style.display='grid'; $('#fail').textContent=m; bar.r
 const memory={ get:k=>{ try{ return localStorage['pigment-'+k] }catch{} }, set(k,v){ try{ localStorage['pigment-'+k]=v }catch{} } };
 const recallJSON=(k,or)=>{ try{ return JSON.parse(memory.get(k))??or; }catch{ return or; } };
 
-const state={theme:'light',medium:'watercolor',air:false,clear:false,color:memory.get('color')??'#2b55c4',size:+(memory.get('size')??.45)};
+const state={theme:'light',tool:'watercolor',medium:'watercolor',clear:false,  // clear: no pigment, only water or alcohol
+  color:memory.get('color')??'#2b55c4',size:+(memory.get('size')??.45)};
 let mine=recallJSON('colors',[]);               // colors the person added to the palette
 const strokes=new Map(); let waxInk=null, at=null;
 let dirty=true, idle=0; const wake=()=>{dirty=true;idle=0};
@@ -96,7 +97,7 @@ async function rebuild(why){
   switching=false; more(); wake();
 }
 
-// The bar: a grip, the tools, size, color, tilt, undo and the rest. Three of its buttons open a small panel.
+// The bar: a grip, the tools, size, color, tilt and the rest. Three of its buttons open a small panel.
 const el=(tag,attrs={},html='')=>{ const e=document.createElement(tag); for(const k in attrs) if(attrs[k]!=null) e.setAttribute(k,attrs[k]); e.innerHTML=html; return e; };
 function button(html,name,key,fn,attrs={}){ const b=el('button',{type:'button','aria-label':name,...attrs},html); if(key) b.dataset.key=key; b.onclick=fn; return b; }
 const opens={'aria-haspopup':true,'aria-expanded':false};
@@ -105,7 +106,7 @@ const toolButtons=TOOLS.map(([id,ic,name],i)=>button(icon(ic),name,i+1,()=>{ use
 const opener={size:button('<i class="dot"></i>','Size','[ ]',()=>toggle('size'),opens),color:button('<i class="swatch"></i>','Color','',()=>toggle('color'),opens),more:button(icon('more'),'More','',()=>toggle('more'),opens)};
 const pad=el('div',{id:'tilt',tabindex:0,role:'button','aria-label':'Gravity','data-key':'g'},'<b></b>');
 const panels={size:el('div',{class:'panel',id:'sizes',role:'dialog','aria-label':'Size'}),color:el('div',{class:'panel',id:'colors',role:'dialog','aria-label':'Colors'}),more:el('div',{class:'panel',id:'more',role:'menu','aria-label':'More'})};
-bar.append(grip,...toolButtons,opener.size,opener.color,pad,button(icon('undo'),'Undo','Ctrl Z',undo),opener.more,...Object.values(panels));
+bar.append(grip,...toolButtons,opener.size,opener.color,pad,opener.more,...Object.values(panels));
 
 let panel=null;
 function toggle(name){ panel=panel===name?null:name; for(const k in panels){ panels[k].classList.toggle('open',k===panel); opener[k].setAttribute('aria-expanded',k===panel); } tell(null); ring.style.opacity=0; place(); }
@@ -115,39 +116,41 @@ const slider=el('input',{type:'range',min:0,max:1,step:.01,'aria-label':'Size'})
 slider.oninput=()=>{ setSize(+slider.value); circle(innerWidth/2,innerHeight/2,.5); };
 slider.onchange=()=>{ ring.style.opacity=0; };
 function tools(){
-  TOOLS.forEach(([id],i)=>toolButtons[i].setAttribute('aria-pressed',id==='air'?state.air:!state.air&&id===state.medium));
+  TOOLS.forEach(([id],i)=>toolButtons[i].setAttribute('aria-pressed',id===state.tool));
+  opener.color.hidden=['alcohol','scrape','air'].includes(state.tool);
   const v=state.size, d=3+v*18, sw=opener.color.firstChild; opener.size.firstChild.style.cssText=`width:${d}px;height:${d}px`; slider.value=v;
-  sw.style.background=state.clear?'none':state.color; sw.innerHTML=state.clear?icon(CLEAR[state.medium][0]):'';
+  sw.style.background=state.clear?'none':state.color; sw.innerHTML=state.clear?icon('drop'):''; place();
 }
-function choose(hex){ state.color=hex; state.clear=state.air=false; memory.set('color',hex); colors(); tools(); }
+function choose(hex){ state.color=hex; state.clear=false; memory.set('color',hex); colors(); tools(); }
 let mixed=null;                                 // picked in the system's color dialog, not yet on the palette
 function addMixed(){ if(!mixed) return; const hex=mixed.toLowerCase(); mixed=null;
   if(!BASICS.some(b=>b[1]===hex)&&!mine.includes(hex)){ mine=[...mine,hex].slice(-30); memory.set('colors',JSON.stringify(mine)); } choose(hex); }
 function colors(){
   const chip=(hex,name)=>button(`<i style="background:${hex}"></i>`,name,'',()=>choose(hex),{class:'chip','aria-pressed':!state.clear&&state.color===hex});
-  const [ic,name]=CLEAR[state.medium], clear=button(icon(ic),name,'',()=>{ state.clear=true; state.air=false; colors(); tools(); },{class:'chip named','aria-pressed':state.clear});
+  const water=state.tool==='watercolor'&&button(icon('drop'),'Clean water','',()=>{ state.clear=true; colors(); tools(); },{class:'chip named','aria-pressed':state.clear});
   const mix=el('label',{class:'chip named',id:'mix','aria-label':'New color'},icon('plus')+`<input type="color" aria-label="New color" value="${state.color}">`), input=mix.lastChild;
-  input.oninput=()=>{ mixed=input.value; state.color=mixed; state.clear=state.air=false; tools(); }; input.onchange=()=>{ mixed=input.value; addMixed(); };
-  panels.color.replaceChildren(...BASICS.map(([n,h])=>chip(h,n)),...mine.map(h=>chip(h,h)),mix,clear); place();
+  input.oninput=()=>{ mixed=input.value; state.color=mixed; state.clear=false; tools(); }; input.onchange=()=>{ mixed=input.value; addMixed(); };
+  panels.color.replaceChildren(...BASICS.map(([n,h])=>chip(h,n)),...mine.map(h=>chip(h,h)),mix,...water?[water]:[]); place();
 }
 function more(){
   const d=state.theme==='dark', item=(ic,text,key,fn)=>{ const b=button(icon(ic)+`<span>${text}</span>`,text,'',()=>{ shut(); fn(); },{role:'menuitem'}); if(!touch) b.append(el('kbd',{},key)); return b; };
   panels.more.replaceChildren(item('dry','Dry now','d',dry),item('save','Export PNG','s',save),item(d?'sun':'moon',d?'Light sheet':'Dark sheet','l',()=>setTheme(d?'light':'dark',true)),
-    item('page','New sheet','n',clear),item(renderer==='software'?'gpu':'chip',renderer==='software'?'Hardware rendering':'Software rendering','r',()=>setRenderer(other())));
+    item('page','New sheet','n',clear),...previous?.theme===state.theme?[item('undo','Last sheet back','z',bringBack)]:[],item(renderer==='software'?'gpu':'chip',renderer==='software'?'Hardware rendering':'Software rendering','r',()=>setRenderer(other())));
 }
 
-function use(id){ if(strokes.size||switching) return; waxInk=null; state.clear=false; state.air=id==='air'; if(!state.air){ state.medium=id; sim.suit(id); } colors(); tools(); aim(); wake(); }
+function use(id){ if(strokes.size||switching) return; waxInk=null; state.tool=id; state.clear=id==='alcohol'; if(MEDIUM[id]) sim.suit(state.medium=MEDIUM[id]); if(panel==='color') shut(); colors(); tools(); aim(); wake(); }
 function setTheme(t,store){ if(switching) return; if(t!==state.theme) saveNow(); drop(); waxInk=null; state.theme=t; root.dataset.theme=t; $('meta[name=theme-color]').content=t==='dark'?'#1b1b1d':'#f6f4ee'; if(store) memory.set('theme',t);
   sim.setTheme(t); if(sim.blank&&last[t]) sim.restore(last[t]); sim.suit(state.medium); more(); wake(); }
 function dry(){ sim.dryLeft=160; touched(); wake(); }
-function undo(){ if(switching) return; drop(); waxInk=null; if(sim.undo()){ touched(); wake(); } }
-function clear(){ if(switching||sim.blank) return; drop(); waxInk=null; sim.mark(); sim.clear(); sim.suit(state.medium); touched(); wake(); }
+let previous=null;                              // the sheet put away last, to bring back once
+function clear(){ if(switching||sim.blank) return; drop(); waxInk=null; try{ previous={theme:state.theme,g:sim.groundNow()}; }catch{} sim.clear(); sim.suit(state.medium); touched(); more(); wake(); }
+function bringBack(){ if(switching||previous?.theme!==state.theme) return; const p=previous; previous=null; drop(); waxInk=null; sim.restore(p.g); touched(); more(); wake(); }
 function save(){ sim.draw(); sim.canvas.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='pigment.png'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1e4); }); }
 
 // Where the bar is: its center as a share of the window. The style sheet passes the safe areas on.
 let spot=recallJSON('bar',null), haul=null;
 function place(){
-  const css=getComputedStyle(bar), inset=k=>parseFloat(css.getPropertyValue('scroll-margin-'+k))||0, w=bar.offsetWidth, h=bar.offsetHeight, m=8, fit=(v,a,b)=>Math.max(a,Math.min(b,v));
+  const css=getComputedStyle(bar), inset=k=>parseFloat(css.getPropertyValue('scroll-margin-'+k))||0, w=bar.offsetWidth+(opener.color.hidden?opener.size.offsetWidth:0), h=bar.offsetHeight, m=8, fit=(v,a,b)=>Math.max(a,Math.min(b,v));
   const x=fit((spot?.[0]??.5)*innerWidth-w/2,m+inset('left'),innerWidth-w-m-inset('right')), y=fit((spot?.[1]??0)*innerHeight-h/2,m+inset('top'),innerHeight-h-m-inset('bottom')), low=y+h/2>innerHeight/2;
   bar.style.transform=`translate(${x}px,${y}px)`; bar.classList.toggle('low',low); bar.style.setProperty('--room',(low?y:innerHeight-y-h)-24+'px');
   if(panel){ const p=panels[panel], b=opener[panel]; p.style.left=fit(b.offsetLeft+b.offsetWidth/2-p.offsetWidth/2,m-x,innerWidth-m-p.offsetWidth-x)+'px'; }
@@ -208,8 +211,8 @@ stage.addEventListener('pointerdown',e=>{ if(e.button>0||switching) return;
   for(const s of strokes.values()) if(e.isPrimary&&s.type===e.pointerType) s.done=true;          // its end never reached us
   if(e.pointerType==='touch'&&[...strokes.values()].some(s=>s.type==='pen')) return;              // a palm next to the pen
   try{ stage.setPointerCapture(e.pointerId); }catch{}
-  if(!strokes.size) sim.mark(); if(!state.air) sim.begin(state.medium);
-  if(state.medium==='wax'&&!state.air&&currentInk()&&currentInk()!==waxInk){ sim.bake(); waxInk=currentInk(); } // a new color goes over the last one; scraping brings that back
+  if(MEDIUM[state.tool]) sim.begin(state.medium);
+  if(state.tool==='wax'&&currentInk()!==waxInk){ sim.bake(); waxInk=currentInk(); } // a new color goes over the last one; scraping brings that back
   strokes.set(e.pointerId,{pts:[],x,y,p:e.pressure||.5,run:0,speed:0,wait:6,pen:e.pointerType==='pen',type:e.pointerType}); bar.classList.add('away'); aim(e); touched(); wake(); });
 stage.addEventListener('pointermove',e=>{ aim(e); const s=strokes.get(e.pointerId); if(!s||s.done) return;
   const ev=e.getCoalescedEvents?.()??[]; for(const c of ev.length?ev:[e]) s.pts.push([c.clientX,c.clientY,c.pressure||.5]); });
@@ -223,16 +226,16 @@ stage.addEventListener('pointerleave',()=>aim(null));
 
 const FINE=.95;                                 // the narrowest stroke the grid can carry, in cells
 function brush(){                               // turn what the pointers did since the last tick into capsules
-  const k=sim.scale, m=state.medium, solvent=state.clear;
+  const k=sim.scale, m=state.medium, solvent=state.clear, air=state.tool==='air';
   for(const [id,s] of strokes){
     if(s.lifted){ strokes.delete(id); continue; }
-    if(m==='wax'&&!state.air){ knife(s); if(s.done) strokes.delete(id); continue; }
+    if(state.tool==='wax'||state.tool==='scrape'){ knife(s,state.tool==='scrape'); if(s.done) strokes.delete(id); continue; }
     let pts=s.pts.splice(0); if(!pts.length) pts=[[s.x,s.y,s.p]];
     if(pts.length>16) pts=pts.filter((_,i)=>i%Math.ceil(pts.length/16)===0||i===pts.length-1);
     const base=radius(), segs=[]; let total=0, thin=1;
-    if(s.wait>0&&!s.done&&!state.air){ const p=pts.at(-1); if(Math.hypot(p[0]-s.x,p[1]-s.y)<1){ s.wait--; continue; } } // see where the stroke is heading
+    if(s.wait>0&&!s.done&&!air){ const p=pts.at(-1); if(Math.hypot(p[0]-s.x,p[1]-s.y)<1){ s.wait--; continue; } } // see where the stroke is heading
     for(const [x,y,p] of pts){ const d=Math.hypot(x-s.x,y-s.y); total+=d;
-      s.run+=d; s.p+=(p-s.p)*.5; const r=base*(m==='watercolor'&&!state.air&&s.pen?.25+.75*Math.min(1,s.p*1.4):1);
+      s.run+=d; s.p+=(p-s.p)*.5; const r=base*(m==='watercolor'&&!air&&s.pen?.25+.75*Math.min(1,s.p*1.4):1);
       if(d>.5) s.dir=[(x-s.x)/d,(y-s.y)/d]; const [ux,uy]=d>.5?[0,0]:s.dir??[1,0];
       segs.push({x0:(s.x-ux*.02)*k,y0:(s.y-uy*.02)*k,x1:x*k,y1:y*k,r:Math.max(FINE,r*k)}); thin=Math.min(1,r*k/FINE); s.x=x; s.y=y; }
     s.speed+=(total-s.speed)*.4;
@@ -244,16 +247,17 @@ function brush(){                               // turn what the pointers did si
     }
     if(s.wait>=0) segs[0].weight|=1; if(s.done) segs.at(-1).weight|=2;
     s.wait=-1; s.lifted=s.done;
-    sim.stamp(segs,currentInk(),{air:state.air,water:(m==='watercolor'?1-.6*used:1)*(.3+.7*thin)});
+    sim.stamp(segs,currentInk(),{air,water:(m==='watercolor'?1-.6*used:1)*(.3+.7*thin)});
   }
 }
 
-// Cold wax: the knife lays paste in the direction it moves; pressing harder lays it thinner. Its load runs out along the way.
-function knife(s){
+// The knife. Cold wax: it lays paste in the direction it moves; pressing harder lays it thinner. Its load runs out along the way.
+// Scraping: pressing harder takes more off.
+function knife(s,scrape){
   const k=sim.scale, base=radius(), segs=[]; s.seed??=Math.random()*99;
   for(const [x,y,p] of s.pts.splice(0)){ const d=Math.hypot(x-s.x,y-s.y); if(d<Math.min(6,Math.max(1,base*.08))) continue; s.p+=(p-s.p)*.4;
-    segs.push({x0:s.x*k,y0:s.y*k,x1:x*k,y1:y*k,r:Math.max(FINE,base*k),dwell:s.run*k,weight:s.pen?1.15-.75*s.p:.8,dry:Math.min(1.1,(s.run/(base*26+260))**2)}); s.run+=d; s.x=x; s.y=y; }
-  if(segs.length) sim.stamp(segs,currentInk(),{seed:s.seed});
+    segs.push({x0:s.x*k,y0:s.y*k,x1:x*k,y1:y*k,r:Math.max(FINE,base*k),dwell:s.run*k,weight:scrape?+!s.run:s.pen?1.15-.75*s.p:.8,dry:scrape?(s.pen?Math.min(1,.2+s.p):.7):Math.min(1.1,(s.run/(base*26+260))**2)}); s.run+=d; s.x=x; s.y=y; }
+  if(segs.length&&!sim.blank) sim.stamp(segs,scrape?null:currentInk(),{seed:s.seed,scrape});
 }
 
 const resize=d=>{ setSize(state.size+d); aim(); };
@@ -261,11 +265,11 @@ stage.addEventListener('wheel',e=>{ e.preventDefault(); resize(-Math.sign(e.delt
 addEventListener('keydown',e=>{
   const k=e.key.toLowerCase(), arrow={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]}[k];
   if(e.target.type==='range') return;
-  if(e.altKey) return; if(e.ctrlKey||e.metaKey){ if(k==='z'){ e.preventDefault(); undo(); } return; }
+  if(e.altKey||e.ctrlKey||e.metaKey) return;
   if(arrow){ e.preventDefault(); return byHand(Math.round((sim.tilt[0]+arrow[0]*.2)*10)/10,Math.round((sim.tilt[1]+arrow[1]*.2)*10)/10); }
   if(k==='escape'){ shut(); document.activeElement?.blur(); }
   if(TOOLS[k-1]) return use(TOOLS[k-1][0]);
-  ({d:dry,n:clear,s:save,r:()=>setRenderer(other()),l:()=>setTheme(state.theme==='dark'?'light':'dark',true),0:()=>setGravity('off'),g:toggleGravity,'[':()=>resize(-.05),']':()=>resize(.05)})[k]?.();
+  ({d:dry,n:clear,z:bringBack,s:save,r:()=>setRenderer(other()),l:()=>setTheme(state.theme==='dark'?'light':'dark',true),0:()=>setGravity('off'),g:toggleGravity,'[':()=>resize(-.05),']':()=>resize(.05)})[k]?.();
 });
 
 // Loop: fixed 60 Hz ticks, fewer substeps when the graphics chip cannot keep up. The next frame is always asked for first:

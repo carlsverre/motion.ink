@@ -50,11 +50,12 @@ export class Sheet {
   // Wet paint of another medium dries in place and becomes the ground for this one.
   begin(name){ const m=MEDIA[name]; if(m!==this.m){ if(!this.blank) this.bake(); this.m=m; } this.blank=false; }
   // segs: [{x0,y0,x1,y1,r,dwell,weight,dry}] in cells
-  stamp(segs, ink, {air=false, water=1, load=1, seed=Math.random()*99}={}){
-    const m=this.m;
+  stamp(segs, ink, {air=false, scrape=false, water=1, load=1, seed=Math.random()*99}={}){
+    const m=this.m; segs=segs.filter(s=>s.r>0&&[s.x0,s.y0,s.x1,s.y1,s.r,s.dwell,s.weight,s.dry].every(v=>Math.abs(v)<1e5)); // also drops NaN
+    if(ink&&![...ink.K,...ink.S].every(Number.isFinite)) return;
     for(let i=0;i<segs.length;i+=16){ const part=segs.slice(i,i+16), seg=new Float32Array(64), sr=new Float32Array(64);
       part.forEach((s,j)=>{ seg.set([s.x0,s.y0,s.x1,s.y1],j*4); sr.set([s.r,s.dwell,s.weight,s.dry],j*4); });
-      this.stampPass({seg,sr,count:part.length,medium:m.id,tool:air?1:0,K:ink?.K??[0,0,0,0],S:ink?.S??[0,0,0,0],water:m.water*water,load:ink?m.load*load:0,
+      this.stampPass({seg,sr,count:part.length,medium:m.id,tool:scrape?2:air?1:0,bare:SHEET[this.theme],K:ink?.K??[0,0,0,0],S:ink?.S??[0,0,0,0],water:m.water*water,load:ink?m.load*load:0,
         surf:ink?m.surf:m.id===2?1.6:0,seed}); }
   }
   step(){ // one tick, 1/60 s

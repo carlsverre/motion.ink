@@ -78,6 +78,7 @@ export class GpuSheet extends Sheet {
   destroy(){ this.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
   get state(){ const [A,P0,P1]=this.f[0].t, [D0,D1]=this.d[0].t; return {A,P0,P1,D0,D1,V:this.v[0].t[0],B:this.b[0].t[0],H:this.paper.t[0],E:this.edge[0].t[0],N:this.N}; }
   stampPass(u){
+    if(u.tool===2){ const s={...this.state,...u}; this.pass('SCRAPE_FILM',this.f[1],s); this.pass('SCRAPE_SHEET',this.d[1],s); this.pass('SCRAPE_GROUND',this.b[1],s); this.f.reverse(); this.d.reverse(); this.b.reverse(); return; }
     if(!u.tool){ this.pass('STAMP',this.f[1],{...this.state,...u}); this.f.reverse(); }
     if(u.tool||!u.medium){ this.pass('STAMP_FORCE',this.v[1],{...this.state,...u}); this.v.reverse(); }
   }
