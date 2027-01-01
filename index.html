@@ -41,7 +41,10 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke
 #bar .chip[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--ink)}
 #mix{overflow:hidden}
 #mix input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
-#sizes{padding:12px 16px}
+#sizes{padding:12px 16px;gap:10px}
+#sizes label{display:grid;gap:2px}
+#sizes label[hidden]{display:none}
+#sizes span{font-size:13px;opacity:.7}
 #sizes input{width:min(260px,70vw);height:32px;margin:0;accent-color:var(--ink);touch-action:none}
 #bar [role=menuitem]{width:auto;height:36px;min-width:210px;border-radius:12px;padding:0 12px 0 8px;grid-template-columns:20px 1fr auto;gap:12px;justify-items:start;white-space:nowrap}
 #tilt{touch-action:none}

@@ -9,7 +9,7 @@ Colors made with `+` stay on the palette. The painting is kept in the browser an
 | Key | | Key | |
 | --- | --- | --- | --- |
 | `1` ... `7` | watercolor, ink, clear alcohol, cold wax, scrape, air, tape | `d` | dry now |
-| `[` `]`, wheel | size | `n` | new sheet |
+| `[` `]`, wheel; `,` `.` | size; flow | `n` | new sheet |
 | arrows, `0`, `g` | tilt the sheet, level it, gravity on or off | `s` | export PNG |
 | `z` | last sheet back, after `n` | `l` | dark or light sheet |
 | | | `r` | hardware or software rendering |
@@ -22,6 +22,9 @@ everything, wet or dry, pass by pass down to the sheet. Water beads on wax; alco
 
 Masking tape: paint a strip on, its width is the brush size; a strip that is nearly straight becomes straight. Peel it off with the
 button that takes the place of the color, or all at once from the menu (`t`). What is under it does not change at all (`node test/tape.mjs`).
+
+Flow, under size, is kept per tool: water and pigment on the brush, how fast ink or alcohol runs, how long the wax on the knife lasts,
+how much the scraper takes off. Clear alcohol has no color of its own: it pushes wet paint away, dissolves dried paint and melts wax.
 
 ## How it works
 

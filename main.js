@@ -23,8 +23,10 @@ const ICON={
   dry:'<path d="M7 4c-2 2.5 2 4 0 6.5M12 4c-2 2.5 2 4 0 6.5M17 4c-2 2.5 2 4 0 6.5M4 15h16M4 19h16"/>',
 };
 const icon=n=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
-const TOOLS=[['watercolor','brush','Watercolor'],['ink','dropper','Alcohol ink'],['alcohol','drop','Clear alcohol'],['wax','knife','Cold wax'],['scrape','scrape','Scrape'],['air','air','Blow air'],['tape','tape','Masking tape']];
+const TOOLS=[['watercolor','brush','Watercolor'],['ink','dropper','Alcohol ink'],['alcohol','drop','Clear alcohol, dissolves and pushes paint'],['wax','knife','Cold wax'],['scrape','scrape','Scrape'],['air','air','Blow air'],['tape','tape','Masking tape']];
 const MEDIUM={watercolor:'watercolor',ink:'ink',alcohol:'ink',wax:'wax'};    // scraper and air work on whatever is there
+// What flow means for a tool, and how far it goes either way from the middle, as a factor
+const FLOWS={watercolor:['Water and pigment',3.5],ink:['Flow',4],alcohol:['Flow',4],wax:['Wax on the knife',6],scrape:['How much comes off',2.7]};
 const BASICS=[['Black','#1d1d20'],['Grey','#85868b'],['White','#f6f4ee'],['Brown','#7b4a2b'],['Red','#d93030'],['Orange','#ee7b22'],
   ['Yellow','#f7cf2e'],['Green','#3c9a4a'],['Teal','#1f9d9b'],['Blue','#2b55c4'],['Purple','#7a3fb0'],['Pink','#e8679a']];
 
@@ -34,7 +36,7 @@ const memory={ get:k=>{ try{ return localStorage['pigment-'+k] }catch{} }, set(k
 const recallJSON=(k,or)=>{ try{ return JSON.parse(memory.get(k))??or; }catch{ return or; } };
 
 const state={theme:'light',tool:'watercolor',medium:'watercolor',clear:false,peel:false,  // clear: no pigment, only water or alcohol
-  color:memory.get('color')??'#2b55c4',size:+(memory.get('size')??.45)};
+  color:memory.get('color')??'#2b55c4',size:+(memory.get('size')??.45),flow:recallJSON('flow',{})};
 let mine=recallJSON('colors',[]);               // colors the person added to the palette
 const strokes=new Map(); let waxInk=null, at=null;
 let dirty=true, idle=0; const wake=()=>{dirty=true;idle=0};
@@ -115,7 +117,7 @@ function button(html,name,key,fn,attrs={}){ const b=el('button',{type:'button','
 const opens={'aria-haspopup':true,'aria-expanded':false};
 const grip=el('div',{id:'grip',tabindex:0,role:'button','aria-label':'Move the toolbar'},'<i></i><i></i><i></i>');
 const toolButtons=TOOLS.map(([id,ic,name],i)=>button(icon(ic),name,i+1,()=>{ use(id); flash(); }));
-const opener={size:button('<i class="dot"></i>','Size','[ ]',()=>toggle('size'),opens),color:button('<i class="swatch"></i>','Color','',()=>toggle('color'),opens),more:button(icon('more'),'More','',()=>toggle('more'),opens)};
+const opener={size:button('<i class="dot"></i>','Size and flow','[ ]',()=>toggle('size'),opens),color:button('<i class="swatch"></i>','Color','',()=>toggle('color'),opens),more:button(icon('more'),'More','',()=>toggle('more'),opens)};
 const peelButton=button(icon('peel'),'Peel tape, tap a piece','',()=>{ state.peel=!state.peel; tools(); tell(peelButton,touch?1100:0); });
 const pad=el('div',{id:'tilt',tabindex:0,role:'button','aria-label':'Gravity','data-key':'g'},'<b></b>');
 const panels={size:el('div',{class:'panel',id:'sizes',role:'dialog','aria-label':'Size'}),color:el('div',{class:'panel',id:'colors',role:'dialog','aria-label':'Colors'}),more:el('div',{class:'panel',id:'more',role:'menu','aria-label':'More'})};
@@ -125,13 +127,16 @@ let panel=null;
 function toggle(name){ panel=panel===name?null:name; for(const k in panels){ panels[k].classList.toggle('open',k===panel); opener[k].setAttribute('aria-expanded',k===panel); } tell(null); ring.style.opacity=0; place(); }
 const shut=()=>{ if(panel) toggle(panel); };
 
-const slider=el('input',{type:'range',min:0,max:1,step:.01,'aria-label':'Size'}); panels.size.append(slider);
+const range=name=>{ const i=el('input',{type:'range',min:0,max:1,step:.01,'aria-label':name}), row=el('label',{},`<span>${name}</span>`); row.append(i); panels.size.append(row); return i; };
+const slider=range('Size'), flowSlider=range('Flow'), flow=()=>state.flow[state.tool]??.5, heavy=()=>(FLOWS[state.tool]?.[1]??1)**(2*flow()-1);
+const setFlow=v=>{ if(!FLOWS[state.tool]) return; state.flow[state.tool]=Math.min(1,Math.max(0,v)); memory.set('flow',JSON.stringify(state.flow)); tools(); };
+flowSlider.oninput=()=>setFlow(+flowSlider.value);
 slider.oninput=()=>{ setSize(+slider.value); preview(innerWidth/2,innerHeight/2); };
 slider.onchange=()=>previewEnd(500);
 function tools(){
   TOOLS.forEach(([id],i)=>toolButtons[i].setAttribute('aria-pressed',id===state.tool));
   opener.color.hidden=['alcohol','scrape','air','tape'].includes(state.tool); peelButton.hidden=state.tool!=='tape'; peelButton.setAttribute('aria-pressed',state.peel);
-  const v=state.size, d=3+v*18, sw=opener.color.firstChild; opener.size.firstChild.style.cssText=`width:${d}px;height:${d}px`; slider.value=v;
+  const v=state.size, d=3+v*18, sw=opener.color.firstChild; opener.size.firstChild.style.cssText=`width:${d}px;height:${d}px`; slider.value=v; const f=FLOWS[state.tool]; flowSlider.parentNode.hidden=!f; if(f){ flowSlider.value=flow(); flowSlider.previousSibling.textContent=f[0]; flowSlider.setAttribute('aria-label',f[0]); }
   sw.style.background=state.clear?'none':state.color; sw.innerHTML=state.clear?icon('drop'):''; place();
 }
 function choose(hex){ state.color=hex; state.clear=false; memory.set('color',hex); colors(); tools(); }
@@ -275,7 +280,7 @@ function brush(){                               // turn what the pointers did si
       if(d>.5) s.dir=[(x-s.x)/d,(y-s.y)/d]; const [ux,uy]=d>.5?[0,0]:s.dir??[1,0];
       segs.push({x0:(s.x-ux*.02)*k,y0:(s.y-uy*.02)*k,x1:x*k,y1:y*k,r:Math.max(FINE,r*k)}); thin=Math.min(1,r*k/FINE); s.x=x; s.y=y; }
     s.speed+=(total-s.speed)*.4;
-    const used=1-Math.exp(-s.run/(base*70+300));      // how much of the brush load is gone
+    const load=heavy(), used=1-Math.exp(-s.run/((base*70+300)*load));      // how much of the brush load is gone
     for(const g of segs){
       g.dwell=(sim.m.dwell||0)/segs.length;
       g.weight=0;
@@ -283,7 +288,7 @@ function brush(){                               // turn what the pointers did si
     }
     if(s.wait>=0) segs[0].weight|=1; if(s.done) segs.at(-1).weight|=2;
     s.wait=-1; s.lifted=s.done;
-    sim.stamp(segs,currentInk(),{air,water:(m==='watercolor'?1-.6*used:1)*(.3+.7*thin)});
+    sim.stamp(segs,currentInk(),{air,water:(m==='watercolor'?1-.6*used:1)*(.3+.7*thin)*(air?1:load)});
   }
 }
 
@@ -293,7 +298,7 @@ function knife(s,scrape){
   const k=sim.scale, base=radius(), segs=[]; s.seed??=Math.random()*99;
   const pts=s.pts.splice(0), far=pts.length?Math.hypot(pts.at(-1)[0]-s.x,pts.at(-1)[1]-s.y):0, least=Math.max(Math.min(6,Math.max(1,base*.08)),scrape?Math.max(2/k,far/3.5):0);
   for(const [x,y,p] of pts){ const d=Math.hypot(x-s.x,y-s.y); if(d<least) continue; s.p+=(p-s.p)*.4;
-    segs.push({x0:s.x*k,y0:s.y*k,x1:x*k,y1:y*k,r:Math.max(FINE,base*k),dwell:s.run*k,weight:scrape?+!s.run:s.pen?1.15-.75*s.p:.8,dry:scrape?(s.pen?Math.min(1,.05+1.1*s.p*s.p+.25*s.p):.5):Math.min(1.1,(s.run/(base*26+260))**2)}); s.run+=d; s.x=x; s.y=y; }
+    segs.push({x0:s.x*k,y0:s.y*k,x1:x*k,y1:y*k,r:Math.max(FINE,base*k),dwell:s.run*k,weight:scrape?+!s.run:s.pen?1.15-.75*s.p:.8,dry:scrape?Math.min(1.35,(s.pen?.05+1.1*s.p*s.p+.25*s.p:.5)*heavy()):Math.min(1.1,(s.run/((base*26+260)*heavy()))**2)}); s.run+=d; s.x=x; s.y=y; }
   if(segs.length&&!sim.blank) sim.stamp(segs,scrape?null:currentInk(),{seed:s.seed,scrape});
 }
 
@@ -306,7 +311,7 @@ addEventListener('keydown',e=>{
   if(arrow){ e.preventDefault(); return byHand(Math.round((sim.tilt[0]+arrow[0]*.2)*10)/10,Math.round((sim.tilt[1]+arrow[1]*.2)*10)/10); }
   if(k==='escape'){ shut(); document.activeElement?.blur(); }
   if(TOOLS[k-1]) return use(TOOLS[k-1][0]);
-  ({d:dry,n:clear,z:bringBack,t:peelAll,s:save,r:()=>setRenderer(other()),l:()=>setTheme(state.theme==='dark'?'light':'dark',true),0:()=>setGravity('off'),g:toggleGravity,'[':()=>resize(-.05),']':()=>resize(.05)})[k]?.();
+  ({d:dry,n:clear,z:bringBack,t:peelAll,s:save,r:()=>setRenderer(other()),l:()=>setTheme(state.theme==='dark'?'light':'dark',true),0:()=>setGravity('off'),g:toggleGravity,'[':()=>resize(-.05),']':()=>resize(.05),',':()=>setFlow(flow()-.1),'.':()=>setFlow(flow()+.1)})[k]?.();
 });
 
 // Loop: fixed 60 Hz ticks, fewer substeps when the graphics chip cannot keep up. The next frame is always asked for first:
