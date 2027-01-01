@@ -37,6 +37,15 @@ impl F4 {
     /// flips the sign wherever `s` is negative
     #[inline(always)] pub fn signed(self, s: F4) -> F4 { F4(v128_xor(self.0, v128_and(s.0, f32x4_splat(-0.)))) }
     #[inline(always)] pub fn mix(self, o: F4, t: f32) -> F4 { self + (o - self) * t }
+    /// self where z is zero, else o
+    #[inline(always)] pub fn where_zero(self, z: F4, o: F4) -> F4 { F4(v128_bitselect(self.0, o.0, f32x4_eq(z.0, f32x4_splat(0.)))) }
+    pub fn ln(self) -> F4 {
+        let e = F4(f32x4_convert_i32x4(i32x4_sub(i32x4_shr(self.0, 23), i32x4_splat(127))));
+        let m = F4(v128_or(v128_and(self.0, i32x4_splat(0x7fffff)), i32x4_splat(0x3f800000)));
+        let s = (m - F4::all(1.)) / (m + 1.);
+        let q = s * s;
+        e * core::f32::consts::LN_2 + s * 2. * ((((q * 0.1111 + F4::all(0.142857)) * q + F4::all(0.2)) * q + F4::all(0.333333)) * q + F4::all(1.))
+    }
     pub fn exp(self) -> F4 {
         let x = F4(f32x4_pmax(f32x4_splat(-80.), f32x4_pmin(f32x4_splat(80.), self.0))) * core::f32::consts::LOG2_E;
         let i = f32x4_floor(x.0);

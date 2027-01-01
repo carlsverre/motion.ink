@@ -1,6 +1,9 @@
 // Hardware renderer: every step is a fragment shader over floating point textures.
 import * as G from './shaders.js';
-import { Sheet, SHEET, resample } from './sim.js';
+import { Sheet, SHEET, MEDIA, KNOBS, resample } from './sim.js';
+
+// water and alcohol next to each other, see LIQUID
+const KNOB=new Float32Array(Math.ceil(KNOBS.length/2)*4); KNOBS.forEach((k,i)=>{ KNOB[i*2]=MEDIA.watercolor[k]; KNOB[i*2+1]=MEDIA.ink[k]; });
 
 export class GpuSheet extends Sheet {
   constructor(canvas){
@@ -75,7 +78,7 @@ export class GpuSheet extends Sheet {
   drop(l){ this.free([l.f,l.d,l.b]); }
   fill(t,c){ const gl=this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER,t.f); gl.clearColor(...c); gl.clear(gl.COLOR_BUFFER_BIT); }
   wipe(rgb){ for(const t of [this.f,this.d,this.v].flat()) this.fill(t,[0,0,0,0]); for(const t of this.b) this.fill(t,[...rgb,0]); }
-  bake(){ this.pass('OPTICS',this.b[1],{...this.state,medium:this.m.id,bake:1}); this.b.reverse(); for(const x of [this.f,this.d,this.v].flat()) this.fill(x,[0,0,0,0]); }
+  bakePass(){ this.pass('OPTICS',this.b[1],{...this.state,medium:this.m.id,bake:1}); this.b.reverse(); for(const x of [this.f,this.d,this.v].flat()) this.fill(x,[0,0,0,0]); }
   // draws the painting as it would dry into a texture of its own and has it copied to `into`
   copyDried(into){ const {gl,w,h}=this, t=this.target(w,h,1);
     this.pass('OPTICS',t,{...this.state,medium:this.m.id,bake:1}); gl.readPixels(0,0,w,h,gl.RGBA,gl.FLOAT,into); this.free(t); }
@@ -98,7 +101,7 @@ export class GpuSheet extends Sheet {
   }
   putGround(g){ const {gl,w,h}=this; gl.bindTexture(gl.TEXTURE_2D,this.b[0].t[0]); gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.FLOAT,resample(g,w,h,this.scale,[...SHEET[this.theme],0])); }
   destroy(){ this.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
-  get state(){ const [A,P0,P1]=this.f[0].t, [D0,D1]=this.d[0].t; return {A,P0,P1,D0,D1,V:this.v[0].t[0],B:this.b[0].t[0],H:this.paper.t[0],E:this.edge[0].t[0],N:this.N}; }
+  get state(){ const [A,P0,P1]=this.f[0].t, [D0,D1]=this.d[0].t; return {A,P0,P1,D0,D1,V:this.v[0].t[0],B:this.b[0].t[0],H:this.paper.t[0],E:this.edge[0].t[0],N:this.N,knob:KNOB}; }
   stampPass(u){
     if(u.tool===2){ const s={...this.state,...u}; this.pass('SCRAPE_FILM',this.f[1],s); this.pass('SCRAPE_SHEET',this.d[1],s); this.pass('SCRAPE_GROUND',this.b[1],s); this.f.reverse(); this.d.reverse(); this.b.reverse(); return; }
     if(!u.tool){ this.pass('STAMP',this.f[1],{...this.state,...u}); this.f.reverse(); }
@@ -113,6 +116,7 @@ export class GpuSheet extends Sheet {
     }
     const s={...this.state,...u}; this.pass('REACT_FILM',this.f[1],s); this.pass('REACT_SHEET',this.d[1],s); this.f.reverse(); this.d.reverse();
   }
+  meltPass(u){ const s={...this.state,...u}; this.pass('MELT_FILM',this.f[1],s); this.pass('MELT_GROUND',this.b[1],s); this.f.reverse(); this.b.reverse(); }
   draw(){
     this.pass('OPTICS',this.optics,{...this.state,medium:this.m.id,bake:0});
     const c=this.canvas; this.pass('SHOW',null,{R:this.optics.t[0],T:this.optics.t[1],B:this.b[0].t[0],H:this.fine.t[0],paper:this.kind,res:[c.width,c.height],view:[this.scale/this.dpr/this.w,this.scale/this.dpr/this.h],medium:this.m.id});

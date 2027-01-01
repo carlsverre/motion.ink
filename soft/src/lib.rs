@@ -5,15 +5,27 @@ mod v;
 use v::*;
 
 const WET: f32 = 0.004;
+/// How hard water pulls away from alcohol: the film, and what swims at its surface.
+/// ... and the most that soap may pull, or its pattern turns into a checkerboard.
+const SOAP: f32 = 0.04;
+const PART: f32 = 0.05;
+const PULL: f32 = 0.25;
 
-/// Filled in by sim.js before a call. Names as in MEDIA and the shaders.
+/// What a liquid does, names as in KNOBS of sim.js.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Liquid {
+    g: f32, relief: f32, sigma: f32, mu: f32, visc: f32, mar_b: f32, pin: f32, ragged: f32, damp: f32, finger: f32,
+    mar: f32, diff: f32, cap_d: f32, absorb: f32, evap: f32, evap_edge: f32, evap_s: f32, settle: f32, lift: f32,
+    b_decay: f32, tilt: f32, shy: f32, crest: f32, dissolve: f32, scrub: f32, wick: f32, grit: f32, spare: f32,
+}
+/// Filled in by cpu.js before a call.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Params {
-    g: f32, relief: f32, sigma: f32, mu: f32, visc: f32, mar_b: f32, pin: f32, ragged: f32, damp: f32, finger: f32,
-    mar: f32, diff: f32, cap_d: f32, absorb: f32, evap: f32, evap_edge: f32, evap_s: f32, settle: f32, lift: f32,
-    b_decay: f32, tilt_x: f32, tilt_y: f32, k: f32, seed: f32, dry: f32,
-    medium: f32, tool: f32, water: f32, load: f32, surf: f32, count: f32,
+    wet: Liquid, spirit: Liquid,
+    slope_x: f32, slope_y: f32, k: f32, seed: f32, dry: f32,
+    medium: f32, tool: f32, water: f32, load: f32, surf: f32, count: f32, ground: f32,
     ink_k: [f32; 4], ink_s: [f32; 4], seg: [[f32; 4]; 16], sr: [[f32; 4]; 16],
 }
 
@@ -39,6 +51,18 @@ static mut PARAMS: Params = unsafe { core::mem::zeroed() };
 fn sim() -> &'static mut Sim { unsafe { SIM.as_mut().unwrap_unchecked() } }
 #[allow(static_mut_refs)]
 fn par() -> &'static Params { unsafe { &PARAMS } }
+
+/// Water and alcohol in one film: `al` is the share of alcohol.
+#[inline(always)]
+fn blend(p: &Params, al: f32) -> Liquid {
+    let mut o = p.wet;
+    let (a, b, c) = ((&raw const p.wet).cast::<f32>(), (&raw const p.spirit).cast::<f32>(), (&raw mut o).cast::<f32>());
+    unsafe {
+        for i in 0..7 { c.add(i * 4).cast::<F4>().write_unaligned(a.add(i * 4).cast::<F4>().read_unaligned() * (1. - al) + b.add(i * 4).cast::<F4>().read_unaligned() * al); }
+    }
+    o
+}
+macro_rules! liquid { ($p:expr, $al:expr, $own:ident) => { { let al = $al; if al < 0.001 { &$p.wet } else if al > 0.999 { &$p.spirit } else { $own = blend($p, al); &$own } } } }
 
 #[no_mangle]
 pub extern "C" fn params() -> *mut f32 { (&raw mut PARAMS).cast() }
@@ -142,19 +166,30 @@ fn reach(span: &[(i32, i32)], y: usize, w: usize) -> (usize, usize) {
     ((s.0 - 2).max(0) as usize, ((s.1 + 2) as usize).min(w))
 }
 
-fn velocity(s: &mut Sim, p: &Params) {
+/// A pull of `k` for every unit of soap, but never more than `most` in all.
+#[inline(always)]
+fn tame(k: f32, most: f32, soap: f32) -> f32 { if k * soap > most { most / soap } else { k } }
+/// MIXED: water and alcohol are both about. Otherwise all of it is `one`, which is much quicker.
+fn velocity<const MIXED: bool>(s: &mut Sim, p: &Params, one: &Liquid) {
     let (w, h) = (s.w, s.h);
-    let shy = if p.medium == 0. { 5. } else { -0.4 };
-    let gate = |v: f32, force: f32, a: F4, b: F4, na: f32, nb: f32, ga: F4, gb: F4| {
+    let gate = |m: &Liquid, v: f32, force: f32, a: F4, b: F4, ha: F4, hb: F4, ga: F4, gb: F4| {
         if !(v.abs() < 1e6) { return 0.; } // whatever went wrong here ends here
         if fmin(a.x(), b.x()) < WET * 8. {
-            let (d, r, n) = if v > 0. { (a.x(), b, nb) } else { (b.x(), a, na) };
-            if d < WET || (r.x() < WET && d + force * 6. < (1. + shy * wax(if v > 0. { gb } else { ga })) * p.pin * (1. + p.ragged * (n - 0.45)) * (1. - p.damp * r.y())) { return 0.; }
-            if r.x() < WET * 8. { return (v * (1. - p.finger * (1. - n * n))).clamp(-0.24, 0.24); }
+            let (d, r, hr, gd, gr) = if v > 0. { (a.x(), b, hb, ga, gb) } else { (b.x(), a, ha, gb, ga) };
+            let (wx, mut n) = (wax(gr), hr.y());
+            if d < WET { return 0.; }
+            if r.x() < WET {
+                let climb = m.crest * (gr.w().abs() - gd.w().abs()); // up onto a ridge of wax, or down into a groove
+                if d + force * 6. - climb < (1. + m.shy * wx) * m.pin * (1. + m.ragged * (n - 0.45)) * (1. - m.damp * r.y()) { return 0.; }
+            }
+            // pores of the wax and grooves in it suck alcohol in
+            let mut wick = 0.;
+            if wx > 0. && m.wick > 0. { wick = wx * m.wick * smooth(0.45, 0.8, 1. - hr.x() + 6. * (gd.w().abs() - gr.w().abs())) * smooth(0.01, 0.05, d); n += (1. - n) * fmin(1., wick * 20.); }
+            if r.x() < WET * 8. { return (if v > 0. { v + wick } else { v - wick } * (1. - m.finger * (1. - n * n))).clamp(-0.24, 0.24); }
         }
         fmax(-0.24, fmin(0.24, v))
     };
-    let (still, stiff) = (F4::new(p.tilt_x, p.tilt_y, 0., 0.), 6.5 * p.g + 52. * p.sigma);
+    let slope = F4::new(p.slope_x, p.slope_y, 0., 0.);
     for y in 0..h {
         let (lo, hi) = reach(&s.span, y, w);
         for x in lo..hi {
@@ -164,27 +199,37 @@ fn velocity(s: &mut Sim, p: &Params) {
             let (c, r, u) = (s.a[i], s.a[i + xr], s.a[i + yd]);
             let (cx, rx, ux) = (c.x(), r.x(), u.x());
             if cx < WET && rx < WET && ux < WET { s.v2[i] = F4::ZERO; continue; }
+            let own;
+            let m = if MIXED { liquid!(p, (c.w() + r.w() + u.w()) / (cx + rx + ux), own) } else { one };
             let q = |j: usize| s.a[j].x();
             let (l, d) = (q(i - xl), q(i - yu));
             let (rr, uu) = (q(i + if x + 2 < w { 2 } else { xr }), q(i + if y + 2 < h { 2 * w } else { yd }));
             let (ru, rd, ul) = (q(i + xr + yd), q(i + xr - yu), q(i + yd - xl));
             let (hc, hr, hu) = (s.sheet[i], s.sheet[i + xr], s.sheet[i + yd]);
-            let pc = p.g * (cx + p.relief * hc.x()) - p.sigma * (rx + l + ux + d - 4. * cx);
-            let pr = p.g * (rx + p.relief * hr.x()) - p.sigma * (rr + cx + ru + rd - 4. * rx);
-            let pu = p.g * (ux + p.relief * hu.x()) - p.sigma * (uu + cx + ru + ul - 4. * ux);
+            let (bc, br, bu) = (s.base[i], s.base[i + xr], s.base[i + yd]);
+            let bed = |h: F4, b: F4| if b.w() == 0. { m.relief * h.x() } else { (m.relief + m.grit * wax(b)) * h.x() + m.crest * b.w().abs() };
+            let pc = m.g * (cx + bed(hc, bc)) - m.sigma * (rx + l + ux + d - 4. * cx);
+            let pr = m.g * (rx + bed(hr, br)) - m.sigma * (rr + cx + ru + rd - 4. * rx);
+            let pu = m.g * (ux + bed(hu, bu)) - m.sigma * (uu + cx + ru + ul - 4. * ux);
             let v = s.v[i];
             let lap = s.v[i + xr] + s.v[i - xl] + s.v[i + yd] + s.v[i - yu] - v * 4.;
             let (mut fx, mut fy) = (v.z(), v.w());
             let mut force = 0.;
             if fx != 0. || fy != 0. { force = (fx * fx + fy * fy).sqrt(); if !(force > 1e-9 && force < 1.) { (fx, fy, force) = (0., 0., 0.); } }
+            // alcohol lowers the tension of water: the film is drawn away from where it is strong, in fingers
+            let part = if MIXED && c.w() + r.w() + u.w() > 0. && ((cx - c.w()).abs() + (rx - r.w()).abs() + (ux - u.w()).abs() > 1e-4) {
+                let share = |a: F4, or: f32| if a.x() > WET { fmin(1., a.w() / a.x()) } else { or };
+                let sc = share(c, 0.);
+                F4::new((sc - share(r, sc)) * (0.3 + 1.4 * hr.y()), (sc - share(u, sc)) * (0.3 + 1.4 * hu.y()), 0., 0.) * PART
+            } else { F4::ZERO };
             // x and y at once, in the first two lanes
             let hf = F4::new(cx + rx, cx + ux, 0., 0.) * 0.5;
-            let f = v + lap * p.visc + F4::new(pc - pr, pc - pu, 0., 0.) + still
-                + F4::new(c.z() - r.z(), c.z() - u.z(), 0., 0.) * p.mar_b / (hf + 0.15) + F4::new(fx, fy, 0., 0.) / (hf + 0.2);
-            let n = f / (F4::all(3. * p.mu) / (hf * hf + 0.002) + 1. + (hf * stiff - F4::all(1.)).max(F4::ZERO));
+            let f = v + lap * m.visc + F4::new(pc - pr, pc - pu, 0., 0.) + slope * m.tilt
+                + F4::new((c.z() - r.z()) * tame(m.mar_b, SOAP, c.z() + r.z()), (c.z() - u.z()) * tame(m.mar_b, SOAP, c.z() + u.z()), 0., 0.) / (hf + 0.15) + F4::new(fx, fy, 0., 0.) / (hf + 0.2) + part / (hf + 0.15);
+            let n = f / (F4::all(3. * m.mu) / (hf * hf + 0.002) + 1. + (hf * (6.5 * m.g + 52. * m.sigma) - F4::all(1.)).max(F4::ZERO));
             let (tc, tr, td) = (taped(hc), taped(hr), taped(hu));
             let (nx, ny) = (if xr == 0 || tc || tr { 0. } else { n.x() }, if yd == 0 || tc || td { 0. } else { n.y() });
-            s.v2[i] = F4::new(gate(nx, force, c, r, hc.y(), hr.y(), s.base[i], s.base[i + xr]), gate(ny, force, c, u, hc.y(), hu.y(), s.base[i], s.base[i + yd]), fx * 0.93, fy * 0.93);
+            s.v2[i] = F4::new(gate(m, nx, force, c, r, hc, hr, bc, br), gate(m, ny, force, c, u, hc, hu, bc, bu), fx * 0.93, fy * 0.93);
         }
     }
     core::mem::swap(&mut s.v, &mut s.v2);
@@ -198,25 +243,31 @@ fn lean(e: F4, back: F4, sum: F4) -> F4 {
 }
 /// Flux across the face between cells l and r; ll and rr lie behind them.
 #[inline(always)]
-fn flux(s: &Sim, p: &Params, ll: usize, l: usize, r: usize, rr: usize, v: f32) -> [F4; 3] {
+fn flux<const MIXED: bool>(s: &Sim, p: &Params, one: &Liquid, ll: usize, l: usize, r: usize, rr: usize, v: f32) -> [F4; 3] {
     let (al, ar) = (s.a[l], s.a[r]);
     let low = fmin(al.x(), ar.x());
-    if v == 0. && low < WET && (p.cap_d == 0. || al.y() == ar.y()) { return [F4::ZERO; 3]; }
-    let mv = if low > WET { fmax(-0.2, fmin(0.2, p.mar * (al.z() - ar.z()))) } else { 0. };
+    let share = if MIXED && al.w() + ar.w() > 0. { fmin(1., fmax(al.w() * s.inv[l], ar.w() * s.inv[r])) } else { 0. };
+    let knob = |a: f32, b: f32| a * (1. - share) + b * share;
+    let (mar, diff, cap_d) = if !MIXED { (one.mar, one.diff, one.cap_d) } else { (knob(p.wet.mar, p.spirit.mar), knob(p.wet.diff, p.spirit.diff), knob(p.wet.cap_d, p.spirit.cap_d)) };
+    if v == 0. && low < WET && (cap_d == 0. || al.y() == ar.y()) { return [F4::ZERO; 3]; }
+    let mv = if low > WET { fmax(-0.2, fmin(0.2, (al.z() - ar.z()) * tame(mar, 0.2, al.z() + ar.z()) + if share > 0. { PULL * (al.w() * s.inv[l] - ar.w() * s.inv[r]) * (0.3 + 1.4 * s.sheet[r].y()) } else { 0. })) } else { 0. };
     let t = fmax(-0.24, fmin(0.24, v + mv));
     let to = t > 0.;
     let (d, e, u) = (if to { l } else { r }, if to { r } else { l }, if to { ll } else { rr });
     let cond = 0.15 + 0.85 * (s.sheet[l].z() + s.sheet[r].z());
-    let k = if low > WET { p.diff * low * cond * (to as i32 * 2 - 1) as f32 } else { 0. };
+    let k = if low > WET { diff * low * cond * (to as i32 * 2 - 1) as f32 } else { 0. };
     let ad = s.a[d];
     let (id, ie, iu, wt) = (s.inv[d], s.inv[e], s.inv[u], fmax(ad.x(), 1e-4) * t);
     let (c0, c1, r0, r1) = (s.p0[d] * id, s.p1[d] * id, s.p0[e] * ie, s.p1[e] * ie);
     let (e0, e1) = (r0 - c0, r1 - c1);
     let h = 0.5 * (1. - t.abs()) * lean(e0, c0 - s.p0[u] * iu, c0 + r0).min(lean(e1, c1 - s.p1[u] * iu, c1 + r1)).min(F4::all(1.)).least() * wt - k;
-    [F4::new(al.x() * fmax(v, 0.) + ar.x() * fmin(v, 0.), p.cap_d * (al.y() - ar.y()) * cond, ad.z() * t, 0.), c0 * wt + e0 * h, c1 * wt + e1 * h]
+    let (ahead, back) = (fmax(v, 0.), fmin(v, 0.));
+    // alcohol goes with the liquid it is in, and mixes with the water next to it
+    let blur = if share > 0. && low > WET { 0.02 * low * (al.w() * s.inv[l] - ar.w() * s.inv[r]) } else { 0. };
+    [F4::new(al.x() * ahead + ar.x() * back, cap_d * (al.y() - ar.y()) * cond, ad.z() * t, al.w() * ahead + ar.w() * back + blur), c0 * wt + e0 * h, c1 * wt + e1 * h]
 }
 
-fn transport(s: &mut Sim, p: &Params) {
+fn transport<const MIXED: bool>(s: &mut Sim, p: &Params, one: &Liquid) {
     let (w, h) = (s.w, s.h);
     for y in 0..h {
         let (lo, hi) = reach(&s.span, y, w);
@@ -237,8 +288,8 @@ fn transport(s: &mut Sim, p: &Params) {
             let a = s.a[i];
             if a.is_zero() && s.a[i + xr].is_zero() && s.a[i + yd].is_zero() { right = [F4::ZERO; 3]; down = [F4::ZERO; 3]; } else {
                 let tape = taped(s.sheet[i]);
-                right = if xr == 0 || tape || taped(s.sheet[i + 1]) { [F4::ZERO; 3] } else { flux(s, p, i - (x > 0) as usize, i, i + 1, i + if x + 2 < w { 2 } else { 1 }, v.x()) };
-                down = if yd == 0 || tape || taped(s.sheet[i + w]) { [F4::ZERO; 3] } else { flux(s, p, i - yu, i, i + w, i + if y + 2 < h { 2 * w } else { w }, v.y()) };
+                right = if xr == 0 || tape || taped(s.sheet[i + 1]) { [F4::ZERO; 3] } else { flux::<MIXED>(s, p, one, i - (x > 0) as usize, i, i + 1, i + if x + 2 < w { 2 } else { 1 }, v.x()) };
+                down = if yd == 0 || tape || taped(s.sheet[i + w]) { [F4::ZERO; 3] } else { flux::<MIXED>(s, p, one, i - yu, i, i + w, i + if y + 2 < h { 2 * w } else { w }, v.y()) };
             }
             let up = above[x];
             let na = (a + left[0] - right[0] + up[0] - down[0]).some();
@@ -300,26 +351,35 @@ fn react(s: &mut Sim, p: &Params) {
                 let m = |r: usize| s.edge[r + j] * (1. - tx) + s.edge[r + j1] * tx;
                 1. - (m(e0) * (1. - ty) + m(e1) * ty)
             } else { 0. };
-            let soak = ax.min(p.absorb * k * ax / (ax + 0.05) * (1. - ay).max(0.) * (0.6 + 0.8 * hs.z()) * (1. - wax(s.base[i])));
+            let own;
+            let share = fmin(1., s.a[i].w() / fmax(ax, 1e-4));
+            let (m, was) = (liquid!(p, share, own), ax);
+            let b = s.base[i];
+            let soak = ax.min(m.absorb * k * ax / (ax + 0.05) * (1. - ay).max(0.) * (0.6 + 0.8 * hs.z()) * (1. - wax(b)));
             ax -= soak;
             ay = (ay + soak * 1.6).min(1.);
-            ax = (ax - p.evap * k * (1. + p.evap_edge * edge * edge * edge) * ax / (ax + 0.05) - p.dry * (0.004 + 0.03 * ax)).max(0.);
-            ay = (ay * (1. - p.evap_s * k - p.dry * 0.06) - 0.00005 * k).max(0.);
+            ax = (ax - m.evap * k * (1. + m.evap_edge * edge * edge * edge) * ax / (ax + 0.05) - p.dry * (0.004 + 0.03 * ax)).max(0.);
+            ay = (ay * (1. - m.evap_s * k - p.dry * 0.06) - 0.00005 * k).max(0.);
             if ax < 0.0015 { ax = 0.; }
-            az *= 1. - p.b_decay * k;
+            az *= 1. - m.b_decay * k;
             if ax < WET { az *= 0.9; if az < 1e-6 { az = 0.; } }
+            let mut aw = fmin(ax, fmax(0., share * was - (was - ax) * fmin(1., share * 1.5))); // alcohol leaves first
             let (mut d0, mut d1) = (s.d0[i], s.d1[i]);
             let gran = p1.w() / p0.w().max(1e-5);
             let valley = 1. - hs.x();
+            // in a pit between crumbs of wax, or on one
+            let pit = if p.ground > 0. && b.w() != 0. { let q = |j: usize| s.base[j].w().abs(); fmax(0., fmin(4., 1. + 14. * (0.25 * (q(if x > 0 { i - 1 } else { i }) + q(if x + 1 < w { i + 1 } else { i }) + q(if y > 0 { i - w } else { i }) + q(if y + 1 < h { i + w } else { i })) - b.w().abs()))) } else { 1. };
+            let v = s.v[i];
+            let rub = fmin(1., (v.z() * v.z() + v.w() * v.w()).sqrt() * 150.);
             let mix = |b: f32| 1. + (b - 1.) * gran;
             let dry_now = 1. - smooth(0., 0.045, ax);
-            let dn = (p.settle * k * mix(0.35 + 1.3 * valley) + dry_now * 0.22 * k).clamp(0., 1.);
-            let up = (p.lift * k * ax / (ax + 0.08) * mix(0.5 + hs.x())).clamp(0., 1.) * (1. - dry_now);
+            let dn = (m.settle * k * pit * mix(0.35 + 1.3 * valley) + dry_now * 0.22 * k).clamp(0., 1.);
+            let up = ((m.lift + m.scrub * rub) * k * ax / (ax + 0.08) * mix(0.5 + hs.x())).clamp(0., 1.) * (1. - dry_now);
             let (m0, m1) = (p0 * dn - d0 * up, p1 * dn - d1 * up);
             p0 -= m0; p1 -= m1; d0 += m0; d1 += m1;
             if ax == 0. && p0.w() < 1e-5 { d0 += p0; d1 += p1; p0 = F4::ZERO; p1 = F4::ZERO; }
-            if x.min(y).min(w - 1 - x).min(h - 1 - y) < 2 { ax *= 0.7; az *= 0.7; p0 = p0 * 0.7; p1 = p1 * 0.7; }
-            s.a[i] = F4::new(ax, ay, az, 0.);
+            if x.min(y).min(w - 1 - x).min(h - 1 - y) < 2 { ax *= 0.7; az *= 0.7; aw *= 0.7; p0 = p0 * 0.7; p1 = p1 * 0.7; }
+            s.a[i] = F4::new(ax, ay, az, aw);
             (s.p0[i], s.p1[i], s.d0[i], s.d1[i]) = (p0.some(), p1.some(), d0.some(), d1.some());
         }
     }
@@ -337,12 +397,58 @@ fn react(s: &mut Sim, p: &Params) {
     }
 }
 
+/// Water and alcohol under way dissolve the dried paint below them: it becomes pigment in the film again. See MELT in shaders.js.
+#[no_mangle]
+pub extern "C" fn melt(dt: f32, r: f32, g: f32, b: f32) {
+    let (s, p) = (sim(), par());
+    let (w, bare) = (s.w, F4::new(r, g, b, 1.));
+    for y in 0..s.h {
+        let (lo, hi) = s.span[y];
+        for x in lo.min(hi) as usize..hi as usize {
+            let i = y * w + x;
+            let (a, b) = (s.a[i], s.base[i]);
+            if a.x() < WET || taped(s.sheet[i]) { continue; }
+            let own;
+            let al = fmin(1., a.w() / a.x());
+            let m = liquid!(p, al, own);
+            let v = s.v[i];
+            let rub = fmin(1., (v.z() * v.z() + v.w() * v.w()).sqrt() * 150.);
+            let wx = wax(b);
+            let mut f = m.dissolve + m.scrub * rub;
+            if wx > 0. { // only alcohol gets into wax: first where it is thin, in a lace of windows
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let n = 0.45 * noise(px / 2.3, py / 2.3) + 0.55 * noise(px / 7. + 5., py / 7. + 5.);
+                f *= 1. + (al * (0.1 + 2.6 * smooth(0.45, 0.7, n)) / (1. + 3. * b.w().abs()) - 1.) * wx;
+            }
+            f = fmin(0.5, f * dt * a.x() / (a.x() + 0.1));
+            // the pigment that looks like this ground, darker or lighter than the sheet
+            let c = with_w(b, 1.).max(F4::all(0.002)).min(F4::all(0.97));
+            let c = with_w(c, 1.);
+            let k = ((c / bare).ln() * -0.5).max(F4::ZERO);
+            let sc = ((c - bare) / (F4::all(1.) - c + with_w(F4::ZERO, 1.))).max(F4::ZERO);
+            let most = |q: F4| fmax(q.x(), fmax(q.y(), q.z()));
+            let load = fmax(most(k), most(sc));
+            f = fmin(f, fmax(0., 2.5 * (a.x() + 0.05) - fmax(most(s.p0[i]), most(s.p1[i]))) / fmax(load, 1e-3));
+            if f < 1e-5 { continue; }
+            s.p0[i] += with_w(k, load) * f;
+            s.p1[i] += with_w(sc, load * 0.4) * f;
+            let (k, sc) = (k * (1. - f), sc * (1. - f));
+            let thin = (k * -2.).exp() * bare;
+            let pale = (sc + bare) / (sc + 1.);
+            s.base[i] = with_w(thin.where_zero(sc, pale), b.w() * (1. - f));
+        }
+    }
+}
+
 /// One tick: n substeps of flow, then the slow exchange with the sheet.
 #[no_mangle]
 pub extern "C" fn step(n: i32) {
     let (s, p) = (sim(), par());
     edges(s);
-    for _ in 0..n { velocity(s, p); transport(s, p); }
+    let (mut water, mut spirit) = (false, false);
+    for y in 0..s.h { let (lo, hi) = s.span[y]; for x in lo.min(hi)..hi { let a = s.a[y * s.w + x as usize]; water |= a.w() < 0.999 * a.x(); spirit |= a.w() > 0.001 * a.x(); } }
+    let (mixed, one) = (water && spirit, if spirit { &p.spirit } else { &p.wet });
+    for _ in 0..n { if mixed { velocity::<true>(s, p, one); transport::<true>(s, p, one); } else { velocity::<false>(s, p, one); transport::<false>(s, p, one); } }
     react(s, p);
 }
 
@@ -354,7 +460,7 @@ pub extern "C" fn stamp() {
     let paste = p.medium == 3. && !air;
     let (kk, ss) = (F4::new(p.ink_k[0], p.ink_k[1], p.ink_k[2], p.ink_k[3]) * p.load, F4::new(p.ink_s[0], p.ink_s[1], p.ink_s[2], p.ink_s[3]) * p.load);
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, 0f32, 0f32);
-    for i in 0..n { let (g, r) = (p.seg[i], p.sr[i][0] * 1.2 + 2.);
+    for i in 0..n { let (g, r) = (p.seg[i], p.sr[i][0] * if p.medium == 2. && p.ground > 0. { 2. } else { 1.2 } + 2.);
         x0 = x0.min(g[0].min(g[2]) - r); y0 = y0.min(g[1].min(g[3]) - r); x1 = x1.max(g[0].max(g[2]) + r); y1 = y1.max(g[1].max(g[3]) + r); }
     let (x0, y0, x1, y1) = (x0.max(0.) as usize, y0.max(0.) as usize, (x1.max(0.) as usize).min(w), (y1.max(0.) as usize).min(h));
     for y in y0..y1 {
@@ -366,13 +472,15 @@ pub extern "C" fn stamp() {
             let (mut e, mut cov, mut px, mut py) = (0f32, 0f32, 0f32, 0f32);
             let ax = s.a[i].x();
             let mut blade = 0f32;
+            // on wax a drop of ink has no edge: it scatters into the pores around it
+            let stray = if p.medium == 2. && !air { let g = wax(s.base[i]); if g > 0. { 1. + g * (2. * (0.6 * noise((x as f32 + 0.5) / 1.4, (y as f32 + 0.5) / 1.4) + 0.4 * (1. - hs.x())) - 0.9) } else { 1. } } else { 1. };
             for j in 0..n {
                 let (g, q) = (p.seg[j], p.sr[j]);
                 let (dx, dy) = (g[2] - g[0], g[3] - g[1]);
                 let len = (dx * dx + dy * dy).sqrt();
                 let (ux, uy) = if len > 1e-3 { (dx / len, dy / len) } else { (1., 0.) };
                 let (qx, qy) = (x as f32 + 0.5 - g[0], y as f32 + 0.5 - g[1]);
-                let r = q[0] * (1. + 0.16 * (hs.y() - 0.5) + 0.1 * (hs.x() - 0.5));
+                let r = q[0] * stray * (1. + 0.16 * (hs.y() - 0.5) + 0.1 * (hs.x() - 0.5));
                 let (t, side) = (qx * ux + qy * uy, qy * ux - qx * uy);
                 let c = t.max(0.).min(len);
                 let dist = ((qx - ux * c).powi(2) + (qy - uy * c).powi(2)).sqrt();
@@ -427,10 +535,10 @@ pub extern "C" fn stamp() {
             if air { continue; }
             let a = s.a[i];
             let dw = p.water * e * (1. - ax / if water { 1.5 } else { 2.2 }).max(0.);
-            let ay = if water { (a.y() + dw * 0.5).min(1.) } else { 0. };
+            let ay = if water { (a.y() + dw * 0.5).min(1.) } else { a.y() };
             let c = if water { p.water * e } else { dw };
             s.p0[i] += kk * c; s.p1[i] += ss * c;
-            s.a[i] = F4::new(ax + dw, ay, a.z() + (a.z().max(p.surf) - a.z()) * (e * 2.).min(1.), 0.);
+            s.a[i] = F4::new(ax + dw, ay, a.z() + (a.z().max(p.surf) - a.z()) * (e * 2.).min(1.), a.w() + if water { 0. } else { dw });
             hit_span = (hit_span.0.min(x as i32), x as i32 + 1);
         }
         s.span[y] = join(s.span[y], hit_span);
