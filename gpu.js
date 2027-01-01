@@ -59,9 +59,12 @@ export class GpuSheet extends Sheet {
   }
   papers(){
     this.free([this.paper,this.fine]);
-    this.paper=this.target(this.w,this.h,1,true); this.pass('PAPER',this.paper,{px:1/this.scale,kind:this.kind,taped:this.mask?1:0,M:(this.tape??this.edge[0]).t[0]});
+    this.paper=this.target(this.w,this.h,1,true); this.pass('PAPER',this.paper,{px:1/this.scale,kind:this.kind,taped:0,M:this.edge[0].t[0]});
     this.fine=this.target(this.canvas.width,this.canvas.height,1,true,false,this.gl.R16F); this.pass('PAPER',this.fine,{px:1/this.dpr,kind:this.kind,taped:0,M:this.edge[0].t[0]});
+    if(this.mask?.length===this.w*this.h) this.setMask(this.mask);
   }
+  // A piece of tape came off: [x0,y0,x1,y1,width] in css pixels. Call it after the mask without that piece is set.
+  seam([a,b,c,d,w]){ const k=this.scale, s={...this.state,piece:[a*k,b*k,c*k,d*k],width:w*k}; this.pass('SEAM_FILM',this.f[1],s); this.pass('SEAM_SHEET',this.d[1],s); this.pass('SEAM_GROUND',this.b[1],s); this.f.reverse(); this.d.reverse(); this.b.reverse(); }
   // mask: one byte per cell, 1 under tape; null takes all of it off
   setMask(mask){
     const gl=this.gl; this.mask=mask; if(mask&&(this.tape?.w!==this.w||this.tape.h!==this.h)){ this.free([this.tape]); this.tape=this.target(this.w,this.h,1,true); }

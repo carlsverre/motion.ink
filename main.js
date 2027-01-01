@@ -11,6 +11,7 @@ const ICON={
   brush:'<path d="M20 4 11 13M9 12l3 3c0 3-3 5-8 5 2-1.5 1.5-3 2-5 .4-1.8 1.5-3 3-3z"/>',
   dropper:'<path d="m13 7 4 4M11.5 8.5 5 15l-1 5 5-1 6.5-6.5M14 6l2.5-2.5a2.5 2.5 0 0 1 4 4L18 10z"/>',
   knife:'<path d="M20 3.5c.8 3.500-2.500 7.500-7 11L9.500 11C13 6.500 16.500 3 20 3.500zM11 13l-3 3M8.500 14.500l1.500 1.500-4 4.500a1.400 1.400 0 0 1-2-2z"/>', scrape:'<path d="M14 3l7 7-4 4-7-7zM12 9.500 3 18.500 5.500 21l9-9M13 21h8"/>',
+  hand:'<path d="M8 12V5.500a1.500 1.500 0 0 1 3 0V11V4a1.500 1.500 0 0 1 3 0v7V5.500a1.500 1.500 0 0 1 3 0V14c0 4-2 7-5.500 7S7 19 5.500 16.500L4 13.500a1.500 1.500 0 0 1 2.500-1.500L8 14z"/>',
   tape:'<path d="M10 4a7 7 0 1 0 0 14h11v-3h-5.600A7 7 0 0 0 10 4z"/><circle cx="10" cy="11" r="2.800"/>', peel:'<path d="M4 17h9a4 4 0 0 0 0-8h-1M4 17v-5h7M15 5l3-2M17 8h4M16 12l3 2"/>',
   air:'<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7"/>',
   drop:'<path d="M12 3.5c-3 5-5.5 7.5-5.5 11a5.5 5.5 0 0 0 11 0c0-3.5-2.5-6-5.5-11z"/>',
@@ -73,11 +74,14 @@ async function setRenderer(kind){
   switching=false; more(); wake();
 }
 
+const oldTape=t=>recallJSON('tape-'+t,[]).filter(s=>s.length===5);
 // Masking tape lies above the painting, one set of strips per sheet.
-const tape=new Tape(el('canvas',{id:'tape'})), strips={light:recallJSON('tape-light',[]),dark:recallJSON('tape-dark',[])};
-const masked=()=>{ sim.setMask(tape.any||tape.now&&!tape.now.peel?tape.mask(sim.w,sim.h,sim.scale):null); wake(); };
+const tape=new Tape(el('canvas',{id:'tape'})), strips={light:oldTape('light'),dark:oldTape('dark')};
+const masked=()=>{ sim.setMask(tape.any?tape.mask(sim.w,sim.h,sim.scale):null); wake(); };
 function taped(){ strips[state.theme]=tape.strips; memory.set('tape-'+state.theme,JSON.stringify(tape.strips)); masked(); more(); }
-function peelAll(){ tape.clear(); taped(); }
+// Pieces come off one by one, so that what is still under others stays untouched.
+function lift(pieces){ for(const s of pieces){ masked(); if(!sim.blank) sim.seam(s); } taped(); touched(); }
+function peelAll(){ while(tape.strips.length) lift([tape.strips.pop()]); tape.clear(); }
 
 // Keeping the work. A dried copy of the sheet goes to the browser's storage soon after each stroke, and now and then while paint moves.
 const last={}; let edits=0, saved=0, moved=false, quiet=0, savedAt=0, saving=false;   // last: newest copy of each sheet
@@ -112,7 +116,7 @@ const opens={'aria-haspopup':true,'aria-expanded':false};
 const grip=el('div',{id:'grip',tabindex:0,role:'button','aria-label':'Move the toolbar'},'<i></i><i></i><i></i>');
 const toolButtons=TOOLS.map(([id,ic,name],i)=>button(icon(ic),name,i+1,()=>{ use(id); flash(); }));
 const opener={size:button('<i class="dot"></i>','Size','[ ]',()=>toggle('size'),opens),color:button('<i class="swatch"></i>','Color','',()=>toggle('color'),opens),more:button(icon('more'),'More','',()=>toggle('more'),opens)};
-const peelButton=button(icon('peel'),'Peel tape off','',()=>{ state.peel=!state.peel; tools(); tell(peelButton,touch?1100:0); });
+const peelButton=button(icon('peel'),'Peel tape, tap a piece','',()=>{ state.peel=!state.peel; tools(); tell(peelButton,touch?1100:0); });
 const pad=el('div',{id:'tilt',tabindex:0,role:'button','aria-label':'Gravity','data-key':'g'},'<b></b>');
 const panels={size:el('div',{class:'panel',id:'sizes',role:'dialog','aria-label':'Size'}),color:el('div',{class:'panel',id:'colors',role:'dialog','aria-label':'Colors'}),more:el('div',{class:'panel',id:'more',role:'menu','aria-label':'More'})};
 bar.append(grip,...toolButtons,opener.size,opener.color,peelButton,pad,opener.more,...Object.values(panels));
@@ -122,8 +126,8 @@ function toggle(name){ panel=panel===name?null:name; for(const k in panels){ pan
 const shut=()=>{ if(panel) toggle(panel); };
 
 const slider=el('input',{type:'range',min:0,max:1,step:.01,'aria-label':'Size'}); panels.size.append(slider);
-slider.oninput=()=>{ setSize(+slider.value); circle(innerWidth/2,innerHeight/2,.5); };
-slider.onchange=()=>{ ring.style.opacity=0; };
+slider.oninput=()=>{ setSize(+slider.value); preview(innerWidth/2,innerHeight/2); };
+slider.onchange=()=>previewEnd(500);
 function tools(){
   TOOLS.forEach(([id],i)=>toolButtons[i].setAttribute('aria-pressed',id===state.tool));
   opener.color.hidden=['alcohol','scrape','air','tape'].includes(state.tool); peelButton.hidden=state.tool!=='tape'; peelButton.setAttribute('aria-pressed',state.peel);
@@ -144,16 +148,16 @@ function colors(){
 function more(){
   const d=state.theme==='dark', item=(ic,text,key,fn)=>{ const b=button(icon(ic)+`<span>${text}</span>`,text,'',()=>{ shut(); fn(); },{role:'menuitem'}); if(!touch) b.append(el('kbd',{},key)); return b; };
   panels.more.replaceChildren(item('dry','Dry now','d',dry),item('save','Export PNG','s',save),item(d?'sun':'moon',d?'Light sheet':'Dark sheet','l',()=>setTheme(d?'light':'dark',true)),
-    ...tape.any?[item('peel','Remove all tape','t',peelAll)]:[],item('page','New sheet','n',clear),...previous?.theme===state.theme?[item('undo','Last sheet back','z',bringBack)]:[],item(renderer==='software'?'gpu':'chip',renderer==='software'?'Hardware rendering':'Software rendering','r',()=>setRenderer(other())));
+    ...tape.any?[item('peel','Remove all tape','t',peelAll)]:[],...penUsed?[item(fingersToo?'brush':'hand',fingersToo?'Paint with pen only':'Paint with fingers too','f',()=>{ fingersToo=!fingersToo; memory.set('fingers',+fingersToo); more(); })]:[],item('page','New sheet','n',clear),...previous?.theme===state.theme?[item('undo','Last sheet back','z',bringBack)]:[],item(renderer==='software'?'gpu':'chip',renderer==='software'?'Hardware rendering':'Software rendering','r',()=>setRenderer(other())));
 }
 
 function use(id){ if(strokes.size||switching) return; waxInk=null; state.tool=id; state.peel=false; state.clear=id==='alcohol'; if(MEDIUM[id]) sim.suit(state.medium=MEDIUM[id]); if(panel==='color') shut(); colors(); tools(); aim(); wake(); }
 function setTheme(t,store){ if(switching) return; if(t!==state.theme) saveNow(); drop(); waxInk=null; state.theme=t; root.dataset.theme=t; $('meta[name=theme-color]').content=t==='dark'?'#1b1b1d':'#f6f4ee'; if(store) memory.set('theme',t);
-  sim.setTheme(t); if(sim.blank&&last[t]) sim.restore(last[t]); sim.suit(state.medium); tape.strips=strips[t]; tape.now=null; tape.redraw(); masked(); more(); wake(); }
+  sim.setTheme(t); if(sim.blank&&last[t]) sim.restore(last[t]); sim.suit(state.medium); tape.strips=strips[t]; tape.now=null; tape.draw(); masked(); more(); wake(); }
 function dry(){ sim.dryLeft=160; touched(); wake(); }
 let previous=null;                              // the sheet put away last, to bring back once
-function clear(){ if(switching||sim.blank) return; drop(); waxInk=null; try{ previous={theme:state.theme,g:sim.groundNow(),strips:tape.strips}; }catch{} peelAll(); sim.clear(); sim.suit(state.medium); touched(); more(); wake(); }
-function bringBack(){ if(switching||previous?.theme!==state.theme) return; const p=previous; previous=null; drop(); waxInk=null; sim.restore(p.g); tape.strips=p.strips; tape.redraw(); taped(); touched(); more(); wake(); }
+function clear(){ if(switching||sim.blank) return; drop(); waxInk=null; try{ previous={theme:state.theme,g:sim.groundNow(),strips:tape.strips}; }catch{} tape.clear(); taped(); sim.clear(); sim.suit(state.medium); touched(); more(); wake(); }
+function bringBack(){ if(switching||previous?.theme!==state.theme) return; const p=previous; previous=null; drop(); waxInk=null; sim.restore(p.g); tape.strips=p.strips; tape.draw(); taped(); touched(); more(); wake(); }
 function save(){ sim.draw(); const c=el('canvas',{width:sim.canvas.width,height:sim.canvas.height}), x=c.getContext('2d'); x.drawImage(sim.canvas,0,0); if(tape.any) x.drawImage(tape.canvas,0,0,c.width,c.height); c.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='pigment.png'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1e4); }); }
 
 // Where the bar is: its center as a share of the window. The style sheet passes the safe areas on.
@@ -211,28 +215,49 @@ pad.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); toggleG
 
 // Painting
 // One size for every tool: css px, from a hairline to a brush half as wide as the sheet's shorter side, even steps to the eye.
-const radius=()=>.6*(Math.min(innerWidth,innerHeight)/4/.6)**state.size;
+const LEAST=.6, radius=()=>LEAST*(radius.most()/LEAST)**state.size; radius.most=()=>Math.min(innerWidth,innerHeight)/4;
 const setSize=v=>{ state.size=Math.min(1,Math.max(0,v)); memory.set('size',state.size); tools(); };
+const reset=()=>{ ring.classList.remove('mark'); ring.style.opacity=0; };
+let fading; const previewEnd=ms=>{ clearTimeout(fading); fading=setTimeout(reset,ms); };
+function preview(x,y){ clearTimeout(fading); ring.classList.add('mark'); ring.style.setProperty('--mark',opener.color.hidden?'transparent':state.clear?'transparent':state.color); circle(x,y,1); }   // the mark at its true size
 const circle=(x,y,o)=>{ const r=Math.max(2.5,radius()); ring.style.cssText=`opacity:${o};width:${2*r}px;height:${2*r}px;transform:translate(${x-r}px,${y-r}px)`; };
 const drop=()=>{ strokes.clear(); tape.now=null; bar.classList.remove('away'); };
+// Two fingers pinch the size. Once a pen has been used, fingers no longer paint, unless the menu says so: a palm may rest on the sheet.
+let penUsed=memory.get('pen')==='1', fingersToo=memory.get('fingers')==='1', penAt=-1e9; const fingers=new Map(); let pinch=null;
+const spread=()=>{ const [a,b]=[...fingers.values()]; return {d:Math.hypot(a.x-b.x,a.y-b.y),x:(a.x+b.x)/2,y:(a.y+b.y)/2,apart:Math.abs(a.t-b.t)}; };
+function finger(e){                             // true when the touch is no brush
+  const now=performance.now(); for(const [id,f] of fingers) if(e.isPrimary||now-f.seen>8000) fingers.delete(id);
+  fingers.set(e.pointerId,{x:e.clientX,y:e.clientY,t:now,seen:now}); if(pinch) return true;
+  if(fingers.size===2&&(spread().apart<700||[...strokes.values()].every(s=>s.run<12))&&now-penAt>300&&![...strokes.values()].some(s=>s.type==='pen')){
+    const s=spread(); pinch={d:Math.max(20,s.d),size:state.size,on:false}; if(tape.now){ tape.now=null; tape.draw(); } bar.classList.remove('away');
+    for(const [id,k] of strokes) if(k.type==='touch'){ if(k.wait>0) strokes.delete(id); else k.done=true; } return true; }
+  return penUsed&&!fingersToo||fingers.size>1; }
+function pinching(e){ const f=fingers.get(e.pointerId); if(!f) return false; f.x=e.clientX; f.y=e.clientY; f.seen=performance.now(); if(!pinch||fingers.size<2) return !!pinch;
+  const s=spread(); if(!pinch.on&&Math.abs(s.d-pinch.d)<10) return true; if(!pinch.on){ pinch.on=true; pinch.d=Math.max(20,s.d); }
+  setSize(pinch.size+Math.log(Math.max(20,s.d)/pinch.d)/Math.log(radius.most()/LEAST)*1.3); preview(s.x,s.y); return true; }
+function lifted(e){ if(!fingers.delete(e.pointerId)||!pinch) return; if(fingers.size===0) pinch=null; previewEnd(350); }
+
 stage.addEventListener('pointerdown',e=>{ if(e.button>0||switching) return;
+  if(e.pointerType==='pen'){ penAt=performance.now(); if(!penUsed){ penUsed=true; memory.set('pen',1); more(); } }
+  if(e.pointerType==='touch'&&finger(e)){ shut(); return; }
+  if(ring.classList.contains('mark')) reset();
   shut(); addMixed(); document.activeElement?.blur(); const x=e.clientX, y=e.clientY;
   for(const s of strokes.values()) if(e.isPrimary&&s.type===e.pointerType) s.done=true;          // its end never reached us
   if(e.pointerType==='touch'&&[...strokes.values()].some(s=>s.type==='pen')) return;              // a palm next to the pen
   try{ stage.setPointerCapture(e.pointerId); }catch{}
-  if(state.tool==='tape'){ if(tape.now) return; tape.start(x,y,2*radius(),state.peel); tape.id=e.pointerId; bar.classList.add('away'); aim(e); return; }
+  if(state.tool==='tape'){ if(state.peel){ const s=tape.peel(x,y); if(s) lift([s]); return; } if(!tape.now){ tape.start(x,y,Math.max(12,2*radius())); tape.id=e.pointerId; bar.classList.add('away'); ring.style.opacity=0; } return; }
   if(MEDIUM[state.tool]) sim.begin(state.medium);
   if(state.tool==='wax'&&currentInk()!==waxInk){ sim.bake(); waxInk=currentInk(); } // a new color goes over the last one; scraping brings that back
   strokes.set(e.pointerId,{pts:[],x,y,p:e.pressure||.5,run:0,speed:0,wait:6,pen:e.pointerType==='pen',type:e.pointerType}); bar.classList.add('away'); aim(e); touched(); wake(); });
-stage.addEventListener('pointermove',e=>{ aim(e); if(tape.now){ if(e.pointerId===tape.id&&tape.pull(e.clientX,e.clientY)){ tape.show(); } return; } const s=strokes.get(e.pointerId); if(!s||s.done) return;
+stage.addEventListener('pointermove',e=>{ if(e.pointerType==='touch'&&pinching(e)) return; if(e.pointerType==='pen') penAt=performance.now(); if(tape.now){ if(e.pointerId===tape.id) tape.pull(e.clientX,e.clientY); return; } aim(e); const s=strokes.get(e.pointerId); if(!s||s.done) return;
   const ev=e.getCoalescedEvents?.()??[]; for(const c of ev.length?ev:[e]) s.pts.push([c.clientX,c.clientY,c.pressure||.5]); });
-const endTape=()=>{ if(!tape.now) return; tape.end(); taped(); bar.classList.remove('away'); };
-const end=e=>{ if(tape.now&&e.pointerId===tape.id) endTape(); const s=strokes.get(e.pointerId); if(s) s.done=true; if(e.pointerType==='touch') at=null; if([...strokes.values()].every(s=>s.done)) bar.classList.remove('away'); };
+const endTape=()=>{ if(!tape.now) return; if(tape.end()) taped(); bar.classList.remove('away'); };
+const end=e=>{ lifted(e); if(tape.now&&e.pointerId===tape.id) endTape(); const s=strokes.get(e.pointerId); if(s) s.done=true; if(e.pointerType==='touch') at=null; if([...strokes.values()].every(s=>s.done)) bar.classList.remove('away'); };
 for(const t of ['pointerup','pointercancel','lostpointercapture']) stage.addEventListener(t,end);
 addEventListener('blur',()=>{ endTape(); for(const s of strokes.values()) s.done=true; bar.classList.remove('away'); });
 addEventListener('contextmenu',e=>e.preventDefault());
 stage.addEventListener('touchstart',e=>e.preventDefault(),{passive:false}); // iOS: no selection or magnifier while holding; pointer events still come
-function aim(e=at){ at=e; if(!e||e.pointerType==='touch') ring.style.opacity=0; else circle(e.clientX,e.clientY,strokes.size?.18:.4); }
+function aim(e=at){ at=e; if(ring.classList.contains('mark')) return; if(!e||(e.pointerType==='touch'&&!strokes.has(e.pointerId))) ring.style.opacity=0; else circle(e.clientX,e.clientY,strokes.size?.18:.4); }
 stage.addEventListener('pointerleave',()=>aim(null));
 
 const FINE=.95;                                 // the narrowest stroke the grid can carry, in cells
@@ -267,7 +292,7 @@ function brush(){                               // turn what the pointers did si
 function knife(s,scrape){
   const k=sim.scale, base=radius(), segs=[]; s.seed??=Math.random()*99;
   for(const [x,y,p] of s.pts.splice(0)){ const d=Math.hypot(x-s.x,y-s.y); if(d<Math.min(6,Math.max(1,base*.08))) continue; s.p+=(p-s.p)*.4;
-    segs.push({x0:s.x*k,y0:s.y*k,x1:x*k,y1:y*k,r:Math.max(FINE,base*k),dwell:s.run*k,weight:scrape?+!s.run:s.pen?1.15-.75*s.p:.8,dry:scrape?(s.pen?Math.min(1,.2+s.p):.7):Math.min(1.1,(s.run/(base*26+260))**2)}); s.run+=d; s.x=x; s.y=y; }
+    segs.push({x0:s.x*k,y0:s.y*k,x1:x*k,y1:y*k,r:Math.max(FINE,base*k),dwell:s.run*k,weight:scrape?+!s.run:s.pen?1.15-.75*s.p:.8,dry:scrape?(s.pen?Math.min(1,.05+1.1*s.p*s.p+.25*s.p):.5):Math.min(1.1,(s.run/(base*26+260))**2)}); s.run+=d; s.x=x; s.y=y; }
   if(segs.length&&!sim.blank) sim.stamp(segs,scrape?null:currentInk(),{seed:s.seed,scrape});
 }
 
@@ -296,7 +321,7 @@ function frame(now){
     if(strokes.size||(!sim.blank&&idle<3600)){
       while(owed>=16){ tick(); owed-=16.6; }
       slow=slow*.95+dt*.05; if(slow>24&&sim.quality>.4){ sim.quality-=.1; slow=17; } else if(slow<17.5&&sim.quality<1) sim.quality=Math.min(1,sim.quality+.002); }
-    if(dirty){ sim.draw(); dirty=false; }
+    if(dirty) dirty=!!sim.draw(true);
     faults=Math.max(0,faults-.01);
   }catch(e){ console.error(e); drop(); owed=0; if(++faults>2||e instanceof WebAssembly.RuntimeError){ faults=0; rebuild(e.message); } }
 }

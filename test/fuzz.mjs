@@ -20,6 +20,7 @@ const DO={
   theme(){ sim.setTheme(one(['light','dark'])); }, bake(){ sim.bake(); }, suit(){ sim.suit(one(Object.keys(MEDIA))); }, clear(){ if(R()<.3) sim.clear(); },
   size(){ sim.resize(...size(),one([1,2,.5,3]),one([2e4,6e4,12e4])); },
 poison(){ if(sim.blank) return; const A=sim.layer(0); for(let t=0;t<50;t++){ const i=R(sim.w*sim.h)|0; if(A[i*4]>.01){ sim.layer(R(5)|0)[i*4+(R(4)|0)]=one(odd); break; } } },   // in wet paint; must heal by itself, see below
+  tape(){ if(R()<.5) return sim.setMask(null); const x=R(sim.w)|0, y=R(sim.h)|0; sim.setMask(Uint8Array.from({length:sim.w*sim.h},(_,i)=>+(Math.abs(i%sim.w-x)<9||Math.abs((i/sim.w|0)-y)<5))); },
   async keep(){ const live=[0,1,2,3,4,5].map(i=>sim.layer(i).slice()), g=await sim.ground(); if(g) for(const v of g.data) if(!Number.isFinite(v)) throw Error('bad value in a copy'); if(g){ for(const i of [0,1,2,3,4,5]){ const l=sim.layer(i); live[i].forEach((v,j)=>{ if(!Object.is(v,l[j])) throw Error('copying changed the painting'); }); } kept=g; } },
   back(){ if(kept) sim.restore(kept); }, async renderer(){ if(R()<.3){ const n=await fresh(); n.resize(...size(),1,6e4); n.adopt(sim); sim=n; } },
 };

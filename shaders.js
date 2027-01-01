@@ -18,10 +18,10 @@ ivec2 q;
 #define X ivec2(1,0)
 #define Y ivec2(0,1)
 #define WET .004
-#define TAPE(h) ((h).w<-.5)                        // masked with tape: a wall, and nothing under it changes
 // Infinite, not a number or beyond a million: told by the bits, because compilers may assume that a float is always a number.
 bool bad(float x){ return (floatBitsToUint(x)&0x7f800000u)>=0x49800000u; }
 bool bad(vec4 x){ return bad(x.x+x.y+x.z+x.w); }
+#define TAPE(h) ((h).w<-.5)                        // masked with tape: a wall, and nothing under it changes
 #define WAX(b) smoothstep(.02,.15,-(b).a)          // dried wax is stored as negative relief
 `;
 
@@ -139,7 +139,6 @@ layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
 void main(){
   q=ivec2(gl_FragCoord.xy);
   vec4 a=F(A,ivec2(0)), p0=F(P0,ivec2(0)), p1=F(P1,ivec2(0)), d0=F(D0,ivec2(0)), d1=F(D1,ivec2(0)), h=F(H,ivec2(0));
-  if(bad(a+p0+p1+d0+d1)) a=p0=p1=d0=d1=vec4(0);   // start this cell again
   if(TAPE(h)){
 #ifdef FILM
     oA=a; o0=p0; o1=p1;
@@ -148,6 +147,7 @@ void main(){
 #endif
     return;
   }
+  if(bad(a+p0+p1+d0+d1)) a=p0=p1=d0=d1=vec4(0);   // start this cell again
   float edge = 1.-texture(E,(vec2(q)+.5)/vec2(N)).x;
   float in_ = min(a.x, absorb*k*a.x/(a.x+.05)*max(0.,1.-a.y)*(.6+.8*h.z)*(1.-WAX(F(B,ivec2(0)))));
   a.x-=in_; a.y=min(1.,a.y+in_*1.6);
@@ -276,19 +276,19 @@ void main(){
     float ch=sqrt(max(r*r-side*side,.01)), pass=max(0.,min(L,t+ch)-max(s.z>.5?t-ch:0.,t-ch))/(2.*ch); if(pass<=0.) continue;
     float run=s.y+t, g1=vn(vec2(side*min(.45,9./r)+seed,run*.006)), g2=vn(vec2(side*1.3-seed,run*.03));
     hit+=pass; burr=max(burr,smoothstep(.84,.97,abs(side)/r)*step(3.,r)); way+=u*min(L,9.);
-    keep=min(keep, mix(.02,.8,smoothstep(.3,.85,1.-h+.25*(vn(x/1.7)-.5)+.25*(.7-s.w)))+.5*smoothstep(.62,.85,g1*.6+g2*.4)*(1.2-s.w));
+    keep=min(keep, mix(mix(.9,.25,s.w),.97,smoothstep(.25,.8,1.-h+.25*(vn(x/1.7)-.5)))+.5*smoothstep(.55,.85,g1*.6+g2*.4)*(1.2-s.w));
   }
-  keep=clamp(keep,.02,.95); float left=pow(keep,hit)*(1.-burr)+burr*(1.+.12*min(hit,1.)), pull=.6*min(1.,hit*3.)*(1.-burr); ivec2 from=-ivec2(round(way)); if(TAPE(F(H,from))) from=ivec2(0);
+  keep=clamp(keep,.05,1.); float left=pow(keep,hit)*(1.-burr)+burr*(1.+.12*min(hit,1.)), pull=.6*min(1.,hit*3.)*(1.-burr); ivec2 from=-ivec2(round(way)); if(TAPE(F(H,from))) from=ivec2(0);
   vec4 a=F(A,ivec2(0)); float cover=medium==3?smoothstep(.02,.2,a.x):0.;     // a coat of wax is taken off before what lies under it
 #ifdef FILM
   oA=a; o0=F(P0,ivec2(0)); o1=F(P1,ivec2(0));
   if(hit>0.){ vec4 b=F(A,from); oA.xzw=mix(a,b,pull).xzw*left; o0=mix(o0,F(P0,from),pull)*left; o1=mix(o1,F(P1,from),pull)*left; }
 #elif defined(GROUND)
   oB=F(B,ivec2(0));
-  if(hit>0.){ float stay=mix(min(1.,pow(mix(keep,1.,.3),hit)),1.,max(cover,burr)); vec4 b=F(B,from); oB=mix(oB,b,pull*.5*(1.-cover)); oB=vec4(mix(bare,oB.rgb,stay),oB.a*stay); }
+  if(hit>0.){ float stay=mix(min(1.,pow(mix(keep,1.,.72),hit)),1.,max(cover,burr)); vec4 b=F(B,from); oB=mix(oB,b,pull*.12*(1.-cover)); oB=vec4(mix(bare,oB.rgb,stay),oB.a*stay); }
 #else
   o0=F(D0,ivec2(0)); o1=F(D1,ivec2(0));
-  if(hit>0.){ float stay=min(1.,pow(mix(keep,1.,.15),hit)+burr); o0=mix(o0,F(D0,from),pull*.5)*stay; o1=mix(o1,F(D1,from),pull*.5)*stay; }
+  if(hit>0.){ float stay=min(1.,pow(mix(keep,1.,.55),hit)+burr); o0=mix(o0,F(D0,from),pull*.2)*stay; o1=mix(o1,F(D1,from),pull*.2)*stay; }
 #endif
 }`;
 export const SCRAPE_FILM = HEAD + '#define FILM\n' + SCRAPE_;
@@ -296,6 +296,35 @@ export const SCRAPE_SHEET = HEAD + SCRAPE_;
 export const SCRAPE_GROUND = HEAD + '#define GROUND\n' + SCRAPE_;
 
 // Onto a grid k times as fine. What the source does not cover stays as it is.
+// Where a piece of tape came off: its walls followed the cells, its edge was a straight line. Cells on that line get the share of
+// what lay under the tape and of what was painted beside it that the line gives them.
+const SEAM_ = `
+uniform sampler2D A, P0, P1, D0, D1, H, B; uniform vec4 piece; uniform float width;
+#ifdef FILM
+layout(location=0) out vec4 oA; layout(location=1) out vec4 o0; layout(location=2) out vec4 o1;
+#elif defined(GROUND)
+out vec4 oB;
+#else
+layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
+#endif
+void main(){
+  q=ivec2(gl_FragCoord.xy); vec2 x=vec2(q)+.5, along=piece.zw-piece.xy; float l=length(along); along/=l;
+  vec2 across=vec2(-along.y,along.x), y=x-.5*(piece.xy+piece.zw), p=vec2(dot(y,along),dot(y,across)), e=abs(p)-.5*vec2(l,width), n=e.x>e.y?along*sign(p.x):across*sign(p.y);
+  float d=e.x>0.&&e.y>0.?length(e):max(e.x,e.y), c=clamp(.5-d/1.5,0.,1.); ivec2 in_=ivec2(0), out_=ivec2(0);
+  if(c>0.&&c<1.&&!TAPE(F(H,in_))){ in_=ivec2(floor(x-n*(d+min(1.7,.5*width))))-q; out_=ivec2(floor(x+n*(1.7-d)))-q; if(TAPE(F(H,out_))) in_=out_=ivec2(0); }
+  #define BOTH(t) mix(F(t,out_),F(t,in_),c)
+#ifdef FILM
+  oA=BOTH(A); o0=BOTH(P0); o1=BOTH(P1);
+#elif defined(GROUND)
+  oB=BOTH(B);
+#else
+  o0=BOTH(D0); o1=BOTH(D1);
+#endif
+}`;
+export const SEAM_FILM = HEAD + '#define FILM\n' + SEAM_;
+export const SEAM_SHEET = HEAD + SEAM_;
+export const SEAM_GROUND = HEAD + '#define GROUND\n' + SEAM_;
+
 export const COPY = HEAD + `
 uniform sampler2D T0, T1, T2; uniform ivec2 M; uniform float k;
 layout(location=0) out vec4 a; layout(location=1) out vec4 b; layout(location=2) out vec4 c;

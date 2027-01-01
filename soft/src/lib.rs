@@ -438,6 +438,36 @@ pub extern "C" fn stamp() {
     }
 }
 
+/// A piece of tape came off; see SEAM in shaders.js. Reads cells at least 1.2 from the line, writes those within .75 of it.
+#[no_mangle]
+pub extern "C" fn seam(x0: f32, y0: f32, x1: f32, y1: f32, width: f32) {
+    let s = sim();
+    let (w, h) = (s.w, s.h);
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let l = (dx * dx + dy * dy).sqrt();
+    if !(l > 1e-3 && l < 1e6 && width > 0. && width < 1e6) { return; }
+    let (ux, uy) = (dx / l, dy / l);
+    for y in 0..h {
+        let mut hit_span = (i32::MAX, 0);
+        for x in 0..w {
+            let (qx, qy) = (x as f32 + 0.5 - 0.5 * (x0 + x1), y as f32 + 0.5 - 0.5 * (y0 + y1));
+            let (px, py) = (qx * ux + qy * uy, qy * ux - qx * uy);
+            let (ex, ey) = (px.abs() - 0.5 * l, py.abs() - 0.5 * width);
+            let d = if ex > 0. && ey > 0. { (ex * ex + ey * ey).sqrt() } else { ex.max(ey) };
+            let c = 0.5 - d / 1.5;
+            let i = y * w + x;
+            if c <= 0. || c >= 1. || taped(s.sheet[i]) { continue; }
+            let (nx, ny) = if ex > ey { (ux * px.signum(), uy * px.signum()) } else { (-uy * py.signum(), ux * py.signum()) };
+            let at = |o: f32| (y as f32 + 0.5 + ny * o).clamp(0., h as f32 - 1.) as usize * w + (x as f32 + 0.5 + nx * o).clamp(0., w as f32 - 1.) as usize;
+            let (a, b) = (at(-d - 1.7f32.min(0.5 * width)), at(1.7 - d));
+            if taped(s.sheet[b]) { continue; }
+            for q in [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1, &mut s.base] { q[i] = q[b].mix(q[a], c); }
+            hit_span = (hit_span.0.min(x as i32), x as i32 + 1);
+        }
+        if hit_span.0 < hit_span.1 { s.span[y] = join(s.span[y], hit_span); s.dirty[y] = join(s.dirty[y], hit_span); }
+    }
+}
+
 /// A palette knife scraping down to the bare sheet; see SCRAPE in shaders.js.
 #[no_mangle]
 pub extern "C" fn scrape(br: f32, bg: f32, bb: f32) {
@@ -481,10 +511,10 @@ pub extern "C" fn scrape(br: f32, bg: f32, bb: f32) {
                 hit += pass;
                 if r >= 3. { burr = burr.max(smooth(0.84, 0.97, side.abs() / r)); }
                 wx += ux * len.min(9.); wy += uy * len.min(9.);
-                keep = keep.min(0.02 + 0.78 * smooth(0.3, 0.85, 1. - hx + 0.25 * (noise((x as f32 + 0.5) / 1.7, (y as f32 + 0.5) / 1.7) - 0.5) + 0.25 * (0.7 - q[3])) + 0.5 * smooth(0.62, 0.85, g1 * 0.6 + g2 * 0.4) * (1.2 - q[3]));
+                keep = keep.min({ let wet = 0.9 - 0.65 * q[3]; wet + (0.97 - wet) * smooth(0.25, 0.8, 1. - hx + 0.25 * (noise((x as f32 + 0.5) / 1.7, (y as f32 + 0.5) / 1.7) - 0.5)) } + 0.5 * smooth(0.55, 0.85, g1 * 0.6 + g2 * 0.4) * (1.2 - q[3]));
             }
             if hit <= 0. { continue; }
-            let keep = keep.clamp(0.02, 0.95);
+            let keep = keep.clamp(0.05, 1.);
             let left = keep.powf(hit) * (1. - burr) + burr * (1. + 0.12 * hit.min(1.));
             let pull = 0.6 * (hit * 3.).min(1.) * (1. - burr);
             let (fx, fy) = ((x as i32 - wx.round() as i32).clamp(ox as i32, ex as i32 - 1) as usize - ox, (y as i32 - wy.round() as i32).clamp(oy as i32, ey as i32 - 1) as usize - oy);
@@ -495,11 +525,11 @@ pub extern "C" fn scrape(br: f32, bg: f32, bb: f32) {
             let na = a.mix(oa[f], pull) * left;
             s.a[i] = F4::new(na.x(), a.y(), na.z(), na.w());
             s.p0[i] = s.p0[i].mix(o0[f], pull) * left; s.p1[i] = s.p1[i].mix(o1[f], pull) * left;
-            let stay = ((keep + (1. - keep) * 0.15).powf(hit) + burr).min(1.);
-            s.d0[i] = s.d0[i].mix(od0[f], pull * 0.5) * stay; s.d1[i] = s.d1[i].mix(od1[f], pull * 0.5) * stay;
-            let stay = (keep + (1. - keep) * 0.3).powf(hit).min(1.);
+            let stay = ((keep + (1. - keep) * 0.55).powf(hit) + burr).min(1.);
+            s.d0[i] = s.d0[i].mix(od0[f], pull * 0.2) * stay; s.d1[i] = s.d1[i].mix(od1[f], pull * 0.2) * stay;
+            let stay = (keep + (1. - keep) * 0.72).powf(hit).min(1.);
             let stay = stay + (1. - stay) * cover.max(burr);
-            let b = s.base[i].mix(ob[f], pull * 0.5 * (1. - cover));
+            let b = s.base[i].mix(ob[f], pull * 0.12 * (1. - cover));
             s.base[i] = with_w(bare.mix(b, stay), b.w() * stay);
             hit_span = (hit_span.0.min(x as i32), x as i32 + 1);
         }
