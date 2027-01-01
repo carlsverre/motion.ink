@@ -42,7 +42,9 @@ export class GpuSheet extends Sheet {
         case gl.INT: gl.uniform1i(a.loc,v); break;
         case gl.INT_VEC2: gl.uniform2i(a.loc,...v); break;
         case gl.FLOAT_VEC2: gl.uniform2f(a.loc,...v); break;
-        case gl.FLOAT_VEC4: gl.uniform4fv(a.loc,v);
+        case gl.FLOAT_VEC3: gl.uniform3f(a.loc,...v); break;
+        case gl.FLOAT_VEC4: gl.uniform4fv(a.loc,v); break;
+        default: throw Error('No way to set uniform '+k);
       } }
     gl.drawArrays(gl.TRIANGLES,0,3);
   }
