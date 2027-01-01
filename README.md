@@ -8,7 +8,7 @@ Colors made with `+` stay on the palette. The painting is kept in the browser an
 
 | Key | | Key | |
 | --- | --- | --- | --- |
-| `1` ... `6` | watercolor, ink, clear alcohol, cold wax, scrape, air | `d` | dry now |
+| `1` ... `7` | watercolor, ink, clear alcohol, cold wax, scrape, air, tape | `d` | dry now |
 | `[` `]`, wheel | size | `n` | new sheet |
 | arrows, `0`, `g` | tilt the sheet, level it, gravity on or off | `s` | export PNG |
 | `z` | last sheet back, after `n` | `l` | dark or light sheet |
@@ -20,12 +20,15 @@ device is held (needs https; iOS asks for permission).
 Cold wax goes on with a knife and stays put. A new color covers the last one. The scraper is a palette knife: it takes off
 everything, wet or dry, pass by pass down to the sheet. Water beads on wax; alcohol dissolves it.
 
+Masking tape: paint a strip on, its width is the brush size; a strip that is nearly straight becomes straight. Peel it off with the
+button that takes the place of the color, or all at once from the menu (`t`). What is under it does not change at all (`node test/tape.mjs`).
+
 ## How it works
 
 - `sim.js` media constants, pigment optics, sheets. `gpu.js` + `shaders.js`: hardware renderer (WebGL 2, 32-bit float).
 - `cpu.js` + `soft/`: software renderer, the same equations in Rust, compiled to `soft.wasm` (`./build.sh`). Used when there is no graphics chip.
   A change to the physics has to be made in both `shaders.js` and `soft/src/lib.rs`.
-- `main.js`: input, toolbar, loop. `store.js`: the kept painting (IndexedDB).
+- `main.js`: input, toolbar, loop. `tape.js`: masking tape. `store.js`: the kept painting (IndexedDB).
 - If a renderer fails or the system takes its graphics context away, `main.js` starts a new one from the newest copy.
 
 The film is a thin layer of fluid with gravity, tilt, surface tension, viscosity and surface tension gradients (Marangoni flow).

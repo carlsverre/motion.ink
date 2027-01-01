@@ -51,7 +51,9 @@ export class Sheet {
     W=Math.max(W,this.cssW,had&&had(this.w)); H=Math.max(H,this.cssH,had&&had(this.h));
     const s=Math.min(fresh?Math.min(1,Math.sqrt(this.cells/(this.cssW*this.cssH))):this.scale,Math.sqrt(MOST*this.cells/(W*H)),4096/Math.max(W,H)), w=Math.max(4,Math.ceil(W*s)), h=Math.max(4,Math.ceil(H*s));
     if(w===this.w&&h===this.h&&s===this.scale) return false;
-    const {blank,dryLeft}=this, old=!blank&&this.layers(true); this.w=w; this.h=h; this.scale=s; this.alloc(w,h); this.clear();
+    const {blank,dryLeft}=this, old=!blank&&this.layers(true); if(this.mask){ const o=this.mask, W=this.w, H=this.h, k=this.scale/s; this.mask=new Uint8Array(w*h); // the tape stays where it is
+      for(let i=0;i<w*h;i++){ const x=(i%w+.5)*k|0, y=((i/w|0)+.5)*k|0; if(x<W&&y<H) this.mask[i]=o[y*W+x]; } }
+    this.w=w; this.h=h; this.scale=s; this.alloc(w,h); this.clear();
     if(old){ this.putLayers(old); this.drop(old); this.blank=false; this.dryLeft=dryLeft; }
     return true;
   }

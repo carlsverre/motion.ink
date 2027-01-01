@@ -4,7 +4,7 @@
 //   P0 = suspended pigment absorption K.rgb, mass     P1 = scattering S.rgb, granulating mass
 //   D0, D1 = the same two for pigment settled on the sheet
 //   B  = everything painted in an earlier medium: color, relief (negative where the surface is wax)
-//   H  = sheet: height, contact line roughness, fibre conductance, broad noise
+//   H  = sheet: height, contact line roughness, fibre conductance, broad noise (minus 2 under tape)
 //   E  = blurred wet mask, for faster drying near the contact line
 
 export const VERT = `#version 300 es
@@ -21,6 +21,7 @@ ivec2 q;
 // Infinite, not a number or beyond a million: told by the bits, because compilers may assume that a float is always a number.
 bool bad(float x){ return (floatBitsToUint(x)&0x7f800000u)>=0x49800000u; }
 bool bad(vec4 x){ return bad(x.x+x.y+x.z+x.w); }
+#define TAPE(h) ((h).w<-.5)                        // masked with tape: a wall, and nothing under it changes
 #define WAX(b) smoothstep(.02,.15,-(b).a)          // dried wax is stored as negative relief
 `;
 
@@ -31,7 +32,7 @@ float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*f*(f*(f*6.-15.)+10.);
 `;
 
 export const PAPER = HEAD + NOISE + `
-uniform float px; uniform int kind; out vec4 o;
+uniform float px; uniform int kind, taped; uniform sampler2D M; out vec4 o;
 void main(){
   vec2 p = gl_FragCoord.xy*px; mat2 r = mat2(.8,.6,-.6,.8);
   vec2 w = p + 3.*vec2(vn(p/9.), vn(p/9.+40.));
@@ -43,6 +44,7 @@ void main(){
   float line = .45*vn(p/31.) + .4*vn(r*p/12.+3.) + .15*vn(p/5.+9.);
   float fib = .5*vn(r*p*vec2(.35,.06)) + .5*vn(r*r*r*p*vec2(.05,.3)+5.);
   o = vec4(h, smoothstep(.25,.75,line), smoothstep(.2,.8,fib), vn(p/60.));
+  if(taped==1 && texelFetch(M,ivec2(gl_FragCoord.xy),0).x>0.) o.w-=2.;
 }`;
 
 // Thin film momentum: gravity, sheet relief, surface tension, tilt, Marangoni stress,
@@ -77,6 +79,7 @@ void main(){
   float ff = length(v.zw);
   n.x = gate(n.x, ff, c, r, hc.y, hr.y, X);
   n.y = gate(n.y, ff, c, u, hc.y, hu.y, Y);
+  if(TAPE(hc)||TAPE(hr)) n.x=0.; if(TAPE(hc)||TAPE(hu)) n.y=0.;
   if(q.x>=N.x-1) n.x=0.; if(q.y>=N.y-1) n.y=0.;
   o = vec4(n, v.zw*.93);
 }`;
@@ -110,11 +113,14 @@ Cell flux(Cell LL, Cell L, Cell R, Cell RR, float v, float cond){
 void main(){
   q = ivec2(gl_FragCoord.xy);
   vec4 v=F(V,ivec2(0)); float vl=q.x>0?F(V,-X).x:0., vd=q.y>0?F(V,-Y).y:0.;
-  float h=F(H,ivec2(0)).z;
+  vec4 hh=F(H,ivec2(0)); float h=hh.z;
+  if(TAPE(hh)){ oA=F(A,ivec2(0)); o0=F(P0,ivec2(0)); o1=F(P1,ivec2(0)); return; }
   #define CD(o) (.15+.85*(h+F(H,o).z))
   Cell c=at(ivec2(0)), l=at(-X), r=at(X), d=at(-Y), u=at(Y);
   Cell a=flux(at(-2*X),l,c,r,vl,CD(-X)), b=flux(l,c,r,at(2*X),v.x,CD(X));
   Cell e=flux(at(-2*Y),d,c,u,vd,CD(-Y)), f=flux(d,c,u,at(2*Y),v.y,CD(Y));
+  float wa=TAPE(F(H,-X))?0.:1., wb=TAPE(F(H,X))?0.:1., we=TAPE(F(H,-Y))?0.:1., wf=TAPE(F(H,Y))?0.:1.;
+  a.a*=wa; a.p*=wa; a.s*=wa; b.a*=wb; b.p*=wb; b.s*=wb; e.a*=we; e.p*=we; e.s*=we; f.a*=wf; f.p*=wf; f.s*=wf;
   oA=max(c.a+a.a-b.a+e.a-f.a, vec4(0));
   o0=max(c.p+a.p-b.p+e.p-f.p, vec4(0));
   o1=max(c.s+a.s-b.s+e.s-f.s, vec4(0));
@@ -133,6 +139,14 @@ layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
 void main(){
   q=ivec2(gl_FragCoord.xy);
   vec4 a=F(A,ivec2(0)), p0=F(P0,ivec2(0)), p1=F(P1,ivec2(0)), d0=F(D0,ivec2(0)), d1=F(D1,ivec2(0)), h=F(H,ivec2(0));
+  if(TAPE(h)){
+#ifdef FILM
+    oA=a; o0=p0; o1=p1;
+#else
+    o0=d0; o1=d1;
+#endif
+    return;
+  }
   if(bad(a+p0+p1+d0+d1)) a=p0=p1=d0=d1=vec4(0);   // start this cell again
   float edge = 1.-texture(E,(vec2(q)+.5)/vec2(N)).x;
   float in_ = min(a.x, absorb*k*a.x/(a.x+.05)*max(0.,1.-a.y)*(.6+.8*h.z)*(1.-WAX(F(B,ivec2(0)))));
@@ -183,6 +197,14 @@ layout(location=0) out vec4 oA; layout(location=1) out vec4 o0; layout(location=
 void main(){
   q=ivec2(gl_FragCoord.xy); vec2 x=vec2(q)+.5;
   vec4 h=F(H,ivec2(0)), a=F(A,ivec2(0)); float e=0., cov=0., blade=0.; vec2 push=vec2(0); float paste=medium==3&&tool==0?1.:0.;
+  if(TAPE(h)){
+#ifdef FORCE
+    oV=vec4(0);
+#else
+    oA=a; o0=F(P0,ivec2(0)); o1=F(P1,ivec2(0));
+#endif
+    return;
+  }
   for(int i=0;i<count;i++){
     vec4 g=seg[i]; vec4 s=sr[i]; vec2 d=g.zw-g.xy; float L=length(d);
     vec2 u=L>1e-3?d/L:vec2(1,0), y=x-g.xy;
@@ -247,8 +269,8 @@ out vec4 oB;
 layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
 #endif
 void main(){
-  q=ivec2(gl_FragCoord.xy); vec2 x=vec2(q)+.5, way=vec2(0); float hit=0., keep=1., burr=0., h=F(H,ivec2(0)).x;
-  for(int i=0;i<count;i++){
+  q=ivec2(gl_FragCoord.xy); vec2 x=vec2(q)+.5, way=vec2(0); float hit=0., keep=1., burr=0., h=F(H,ivec2(0)).x; bool taped=TAPE(F(H,ivec2(0)));
+  for(int i=0;i<count&&!taped;i++){
     vec4 g=seg[i], s=sr[i]; vec2 d=g.zw-g.xy; float L=length(d); vec2 u=L>1e-3?d/L:vec2(1,0), y=x-g.xy;
     float r=s.x, t=dot(y,u), side=dot(y,vec2(-u.y,u.x)); if(abs(side)>=r||t<-r||t>L+r) continue;
     float ch=sqrt(max(r*r-side*side,.01)), pass=max(0.,min(L,t+ch)-max(s.z>.5?t-ch:0.,t-ch))/(2.*ch); if(pass<=0.) continue;
@@ -256,7 +278,7 @@ void main(){
     hit+=pass; burr=max(burr,smoothstep(.84,.97,abs(side)/r)*step(3.,r)); way+=u*min(L,9.);
     keep=min(keep, mix(.02,.8,smoothstep(.3,.85,1.-h+.25*(vn(x/1.7)-.5)+.25*(.7-s.w)))+.5*smoothstep(.62,.85,g1*.6+g2*.4)*(1.2-s.w));
   }
-  keep=clamp(keep,.02,.95); float left=pow(keep,hit)*(1.-burr)+burr*(1.+.12*min(hit,1.)), pull=.6*min(1.,hit*3.)*(1.-burr); ivec2 from=-ivec2(round(way));
+  keep=clamp(keep,.02,.95); float left=pow(keep,hit)*(1.-burr)+burr*(1.+.12*min(hit,1.)), pull=.6*min(1.,hit*3.)*(1.-burr); ivec2 from=-ivec2(round(way)); if(TAPE(F(H,from))) from=ivec2(0);
   vec4 a=F(A,ivec2(0)); float cover=medium==3?smoothstep(.02,.2,a.x):0.;     // a coat of wax is taken off before what lies under it
 #ifdef FILM
   oA=a; o0=F(P0,ivec2(0)); o1=F(P1,ivec2(0));

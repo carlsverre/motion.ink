@@ -42,7 +42,9 @@ export class GpuSheet extends Sheet {
         case gl.INT: gl.uniform1i(a.loc,v); break;
         case gl.INT_VEC2: gl.uniform2i(a.loc,...v); break;
         case gl.FLOAT_VEC2: gl.uniform2f(a.loc,...v); break;
-        case gl.FLOAT_VEC4: gl.uniform4fv(a.loc,v);
+        case gl.FLOAT_VEC3: gl.uniform3f(a.loc,...v); break;
+        case gl.FLOAT_VEC4: gl.uniform4fv(a.loc,v); break;
+        default: throw Error('No way to set uniform '+k);
       } }
     gl.drawArrays(gl.TRIANGLES,0,3);
   }
@@ -57,8 +59,15 @@ export class GpuSheet extends Sheet {
   }
   papers(){
     this.free([this.paper,this.fine]);
-    this.paper=this.target(this.w,this.h,1,true); this.pass('PAPER',this.paper,{px:1/this.scale,kind:this.kind});
-    this.fine=this.target(this.canvas.width,this.canvas.height,1,true,false,this.gl.R16F); this.pass('PAPER',this.fine,{px:1/this.dpr,kind:this.kind});
+    this.paper=this.target(this.w,this.h,1,true); this.pass('PAPER',this.paper,{px:1/this.scale,kind:this.kind,taped:0,M:this.edge[0].t[0]});
+    this.fine=this.target(this.canvas.width,this.canvas.height,1,true,false,this.gl.R16F); this.pass('PAPER',this.fine,{px:1/this.dpr,kind:this.kind,taped:0,M:this.edge[0].t[0]});
+    if(this.mask?.length===this.w*this.h) this.setMask(this.mask);
+  }
+  // mask: one byte per cell, 1 under tape; null takes all of it off
+  setMask(mask){
+    const gl=this.gl; this.mask=mask; if(mask&&(this.tape?.w!==this.w||this.tape.h!==this.h)){ this.free([this.tape]); this.tape=this.target(this.w,this.h,1,true); }
+    if(mask){ const d=new Float32Array(mask.length*4); for(let i=0;i<mask.length;i++) d[i*4]=mask[i]; gl.bindTexture(gl.TEXTURE_2D,this.tape.t[0]); gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,this.w,this.h,gl.RGBA,gl.FLOAT,d); }
+    this.pass('PAPER',this.paper,{px:1/this.scale,kind:this.kind,taped:mask?1:0,M:(this.tape??this.edge[0]).t[0]});
   }
   copy(a,b,k=1){ this.pass('COPY',b,{T0:a.t[0],T1:a.t[1]??a.t[0],T2:a.t[2]??a.t[0],M:[a.w,a.h],k}); }
   layers(full){ const {w,h,scale}=this, l={scale,f:this.target(w,h,3,!full),d:this.target(w,h,2,!full),b:this.target(w,h,1,true)}; for(const k of 'fdb') this.copy(this[k][0],l[k]); return l; }
