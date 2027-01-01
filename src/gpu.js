@@ -85,22 +85,22 @@ export class GpuSheet extends Sheet {
   sound(ground){ if(this.gl.isContextLost()||!(ground[0]>0)) throw Error('The graphics chip did not hand out the painting.'); }
   read(l,i,into){ const {gl}=this, k=i<3?'f':i<5?'d':i<7?'c':'b'; gl.bindFramebuffer(gl.FRAMEBUFFER,l[k].f); gl.readBuffer(gl.COLOR_ATTACHMENT0+(i<3?i:i<5?i-3:i<7?i-5:0)); gl.readPixels(0,0,this.w,this.h,gl.RGBA,gl.FLOAT,into); }
   readLayers(){ const l={f:this.f[0],d:this.d[0],c:this.c[0],b:this.b[0]}, out=LAYERS.map((_,i)=>{ const d=new Float32Array(this.w*this.h*4); this.read(l,i,d); return d; }); this.sound(out[7]); return out; }
-  // The layers are set aside at once; reading them takes its time while the painting goes on.
+  // The layers are set aside at once; reading them takes its time while the painting goes on. Each has a buffer of its own: Chrome
+  // prepares a buffer for reading once, and complains when it is written again.
   async ground(){
     if(this.blank) return null;
-    const {gl}=this, head=this.head(), size=this.w*this.h*16, l=this.layers(), buf=gl.createBuffer(), until=performance.now()+9000, packs=[]; let sync;
+    const {gl}=this, head=this.head(), size=this.w*this.h*16, l=this.layers(), until=performance.now()+9000, packs=[]; let sync, buf;
     const bound=f=>{ gl.bindBuffer(gl.PIXEL_PACK_BUFFER,buf); try{ f(); }finally{ gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null); } };
     try{
-      bound(()=>gl.bufferData(gl.PIXEL_PACK_BUFFER,size,gl.STREAM_READ));
       for(let i=7;i>=0;i--){
         const own=this.w*this.h*16===size; if(!own) throw Error('The sheet changed its size meanwhile.');
-        bound(()=>this.read(l,i,0)); sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0); gl.flush();
+        buf=gl.createBuffer(); bound(()=>{ gl.bufferData(gl.PIXEL_PACK_BUFFER,size,gl.STREAM_READ); this.read(l,i,0); }); sync=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0); gl.flush();
         for(;;){ await new Promise(r=>setTimeout(r,8)); if(gl.isContextLost()) this.sound([]);
           const s=gl.clientWaitSync(sync,0,0); if(s===gl.ALREADY_SIGNALED||s===gl.CONDITION_SATISFIED) break; if(s===gl.WAIT_FAILED||performance.now()>until) throw Error('The graphics chip did not answer in time.'); }
-        gl.deleteSync(sync); sync=null; const data=new Float32Array(size/4); bound(()=>gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,data)); if(i===7) this.sound(data); packs[i]=pack(data,i===7?head.bare:null);
+        gl.deleteSync(sync); sync=null; const data=new Float32Array(size/4); bound(()=>gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,data)); gl.deleteBuffer(buf); buf=null; if(i===7) this.sound(data); packs[i]=pack(data,i===7?head.bare:null);
       }
       return {...head,packs};
-    }finally{ gl.deleteSync(sync??null); gl.deleteBuffer(buf); this.drop(l); }
+    }finally{ gl.deleteSync(sync??null); gl.deleteBuffer(buf??null); this.drop(l); }
   }
   writeLayers(l){ const {gl,w,h}=this; l.forEach((d,i)=>{ if(!d) return; const t=i<3?this.f[0].t[i]:i<5?this.d[0].t[i-3]:i<7?this.c[0].t[i-5]:this.b[0].t[0]; gl.bindTexture(gl.TEXTURE_2D,t); gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,w,h,gl.RGBA,gl.FLOAT,d); }); }
   destroy(){ this.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
