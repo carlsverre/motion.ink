@@ -195,27 +195,35 @@ bar.addEventListener('pointerover',e=>{ if(e.pointerType==='touch') return; if(!
 bar.addEventListener('focusin',e=>{ if(e.target.matches(':focus-visible')) tell(control(e)); }); bar.addEventListener('focusout',()=>tell(null));
 
 // Gravity is off (the sheet lies level), set by hand on the puck, or on a phone or tablet taken from how it is held.
-const gravity={mode:'off',hand:[0,.6],can:'DeviceOrientationEvent' in window&&navigator.maxTouchPoints>0,seen:false}, lean=[0,0];
+const gravity={mode:'off',hand:[0,.6],can:('DeviceOrientationEvent' in window||'DeviceMotionEvent' in window)&&navigator.maxTouchPoints>0,seen:false,note:''}, lean=[0,0];
+const asks=[window.DeviceOrientationEvent,window.DeviceMotionEvent].find(e=>e?.requestPermission);   // iOS wants to be asked, in a tap, on every visit
 function setTilt(x,y){ const l=Math.max(1,Math.hypot(x,y)); x/=l; y/=l; sim.tilt=[x,y]; pad.firstChild.style.transform=`translate(${x*10}px,${y*10}px)`; wake(); }
-function setGravity(mode){ gravity.mode=mode; pad.className=mode; pad.setAttribute('aria-pressed',mode!=='off');
-  removeEventListener('deviceorientation',feel); if(mode==='sensor') addEventListener('deviceorientation',feel); else setTilt(...(mode==='hand'?gravity.hand:[0,0]));
-  pad.dataset.label={off:gravity.can?'Gravity off, tap to turn on':'Level, drag or click to tilt',hand:gravity.can?'Tilted by hand, tap for off':'Tilted, click to level',sensor:'Follows gravity, tap for off'}[mode]; }
+function setGravity(mode,note=''){ gravity.mode=mode; gravity.note=note; pad.className=mode; pad.setAttribute('aria-pressed',mode!=='off');
+  for(const [t,f] of [['deviceorientation',turned],['devicemotion',pulled]]){ removeEventListener(t,f); if(mode==='sensor') addEventListener(t,f); } if(mode!=='sensor') setTilt(...(mode==='hand'?gravity.hand:[0,0]));
+  pad.dataset.label=note||{off:gravity.can?'Gravity off, tap to turn on':'Level, drag or click to tilt',hand:gravity.can?'Tilted by hand, tap for off':'Tilted, click to level',sensor:'Follows gravity, tap for off'}[mode]; }
+const allowed=async()=>!asks||await asks.requestPermission()==='granted';
+function follow(){ gravity.seen=false; setGravity('sensor'); memory.set('gravity',1);
+  setTimeout(()=>{ if(gravity.seen||gravity.mode!=='sensor') return; if(!asks) gravity.can=false; setGravity('off',asks?'No signal from the motion sensor, tap to try again':'No motion sensor, drag to tilt'); tell(pad,4000); },3000); }
 async function toggleGravity(){
-  let mode='off'; if(gravity.mode==='off'){ mode='hand'; if(gravity.can) try{ const ask=DeviceOrientationEvent.requestPermission; if(!ask||await ask.call(DeviceOrientationEvent)==='granted') mode='sensor'; }catch{} }
-  gravity.seen=false; setGravity(mode); if(gravity.can) memory.set('gravity',mode==='sensor'?1:0);
-  if(mode==='sensor') setTimeout(()=>{ if(!gravity.seen&&gravity.mode==='sensor'){ gravity.can=false; setGravity('hand'); } },1500);  // no such sensor after all
+  if(gravity.mode!=='off'){ memory.set('gravity',0); return setGravity('off'); }
+  if(!gravity.can) return setGravity('hand');
+  try{ if(await allowed()) follow(); else setGravity('off','Motion access was refused. Close this tab, open it again and allow it'); }
+  catch(e){ console.warn('Motion sensor:',e.message); setGravity('off','Could not ask for motion access, tap once more'); }
 }
 function byHand(x,y){ if(!x&&!y) return setGravity('off'); const l=Math.max(1,Math.hypot(x,y)); gravity.hand=[x/l,y/l]; setGravity('hand'); }
-function feel(e){ if(e.beta==null) return;
-  const b=e.beta*Math.PI/180, c=e.gamma*Math.PI/180, x=Math.cos(b)*Math.sin(c), y=Math.sin(b);  // gravity within the device's own plane, which counts from portrait
+// x, y: gravity within the device's own plane, right and down when held upright; 1 is straight down
+function pull(x,y){
   const a=(window.orientation??screen.orientation?.angle??0)*Math.PI/180;                       // not screen.orientation first: on an iPad that calls landscape 0
   const to=[x*Math.cos(a)+y*Math.sin(a),y*Math.cos(a)-x*Math.sin(a)], f=gravity.seen?.25:1; gravity.seen=true;
   for(const i of [0,1]) lean[i]+=((Math.hypot(...to)<.035?0:to[i]*1.4)-lean[i])*f;
   if(Math.hypot(lean[0]-sim.tilt[0],lean[1]-sim.tilt[1])>.03) setTilt(...lean); }
+let turns=-1e9;
+function turned(e){ if(e.beta==null||e.gamma==null) return; turns=performance.now(); const b=e.beta*Math.PI/180, c=e.gamma*Math.PI/180; pull(Math.cos(b)*Math.sin(c),Math.sin(b)); }
+function pulled(e){ const g=e.accelerationIncludingGravity; if(g?.x==null||performance.now()-turns<500) return; const s=asks?1:-1; pull(s*g.x/9.81,-s*g.y/9.81); }   // when only this sensor speaks; iOS and Android disagree on the sign
 let drag=null; pad.onpointerdown=e=>{ try{ pad.setPointerCapture(e.pointerId); }catch{} drag={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false}; };
-pad.onpointermove=e=>{ if(e.pointerId!==drag?.id||!e.buttons) return; if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6) return; drag.moved=true;
+pad.onpointermove=e=>{ if(e.pointerId!==drag?.id||!e.buttons) return; if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<12) return; drag.moved=true;
   const b=pad.getBoundingClientRect(), x=(e.clientX-b.x-18)/44, y=(e.clientY-b.y-18)/44; byHand(...(Math.hypot(x,y)<.15?[0,0]:[x,y])); };
-pad.onclick=async()=>{ const d=drag?.moved; drag=null; if(!d) await toggleGravity(); tell(pad,touch?1600:0); };
+pad.onclick=async()=>{ const d=drag?.moved; drag=null; if(!d) await toggleGravity(); tell(pad,gravity.note?5000:touch?1600:0); };
 pad.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); toggleGravity(); } };
 
 // Painting
@@ -335,7 +343,9 @@ function frame(now){
 await start(); sheetTape(); const prefers=matchMedia('(prefers-color-scheme:dark)'), first=query.get('tool');
 if(!query.has('fresh')) for(const t of ['light','dark']) try{ last[t]=await recall(t); }catch(e){ console.warn('No stored painting:',e?.message); }
 setTheme(query.get('theme')??memory.get('theme')??(prefers.matches?'dark':'light')); use(TOOLS.some(t=>t[0]===first)?first:'watercolor'); setGravity('off'); place(); bar.classList.add('ready');
-if(gravity.can&&memory.get('gravity')==='1') addEventListener('touchend',e=>{ if(gravity.mode==='off'&&!pad.contains(e.target)) toggleGravity(); },{once:true,capture:true}); // iOS only hands out the sensor after a touch
+if(gravity.can&&memory.get('gravity')==='1'){                  // it was on last time: take it up again at the first tap that iOS accepts
+  const again=async e=>{ if(gravity.mode!=='off'||pad.contains(e.target)) return stop(); try{ if(await allowed()){ if(gravity.mode==='off') follow(); } stop(); }catch{} };
+  const stop=()=>['touchend','click'].forEach(t=>removeEventListener(t,again,true)); if(asks) ['touchend','click'].forEach(t=>addEventListener(t,again,true)); else follow(); }
 prefers.addEventListener('change',e=>{ if(!memory.get('theme')) setTheme(e.matches?'dark':'light'); });
 if(!manual) setInterval(autosave,500);
 addEventListener('pagehide',saveNow); document.addEventListener('visibilitychange',()=>{ if(document.hidden) saveNow(); else wake(); });

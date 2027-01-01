@@ -4,7 +4,7 @@ A blank sheet that behaves like one: watercolor, alcohol ink and cold wax, simul
 No framework, no build for the page. Serve the folder with `python3 serve.py` or any static server.
 
 One small toolbar: tools, size, color, gravity and the rest. There is no undo; scrape it off instead. Drag it by its grip, double click the grip to put it back.
-Colors made with `+` stay on the palette. The painting is kept in the browser and comes back, dry, after a reload.
+Colors made with `+` stay on the palette. The painting is kept in the browser and comes back after a reload as it was, layer by layer and still wet.
 
 | Key | | Key | |
 | --- | --- | --- | --- |
@@ -25,6 +25,9 @@ button that takes the place of the color, or all at once from the menu (`t`). Wh
 
 Flow, under size, is kept per tool: water and pigment on the brush, how fast ink or alcohol runs, how long the wax on the knife lasts,
 how much the scraper takes off. Clear alcohol has no color of its own: it pushes wet paint away, dissolves dried paint and melts wax.
+
+Layers: fresh paint lies over the last dried coat, that over the one before it, and everything older is one hard ground. The scraper takes
+the top one first and only a little of what is below (`test/layers.js`, `test/keep.mjs`).
 
 ## How it works
 
