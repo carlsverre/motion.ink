@@ -3,7 +3,7 @@ import { Sheet, resample } from './sim.js';
 
 // order of Params in lib.rs
 const FIELDS=['G','relief','sigma','mu','visc','marB','pin','ragged','damp','finger','mar','diff','capD','absorb','evap','evapEdge','evapS','settle','lift',
-  'lag','bDecay','nucleate','tiltX','tiltY','k','seed','dry','medium','tool','water','load','surf','count'];
+  'bDecay','tiltX','tiltY','k','seed','dry','medium','tool','water','load','surf','count'];
 
 export const loadSoft=async bytes=>(await WebAssembly.instantiate(bytes,{})).instance.exports;
 

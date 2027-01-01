@@ -12,7 +12,7 @@ const WET: f32 = 0.004;
 struct Params {
     g: f32, relief: f32, sigma: f32, mu: f32, visc: f32, mar_b: f32, pin: f32, ragged: f32, damp: f32, finger: f32,
     mar: f32, diff: f32, cap_d: f32, absorb: f32, evap: f32, evap_edge: f32, evap_s: f32, settle: f32, lift: f32,
-    lag: f32, b_decay: f32, nucleate: f32, tilt_x: f32, tilt_y: f32, k: f32, seed: f32, dry: f32,
+    b_decay: f32, tilt_x: f32, tilt_y: f32, k: f32, seed: f32, dry: f32,
     medium: f32, tool: f32, water: f32, load: f32, surf: f32, count: f32,
     ink_k: [f32; 4], ink_s: [f32; 4], seg: [[f32; 4]; 16], sr: [[f32; 4]; 16],
 }
@@ -49,12 +49,6 @@ fn sheet_at(px: f32, py: f32, kind: i32) -> F4 {
             let (sx, sy) = rot(rx, ry);
             smooth(0.24, 0.76, 0.42 * noise(rx / 5.6, ry / 5.6) + 0.28 * noise(sx / 3.1 + 7., sy / 3.1 + 7.)
                 + 0.18 * noise(bx / 13., by / 13.) + 0.12 * noise(px / 1.5, py / 1.5))
-        }
-        1 => {
-            let (cx, cy) = (px / 3.6, py / 3.6);
-            let f = |c: f32| { let f = ((c - c.floor()) - 0.5).abs() * 2.; 1. - f * f };
-            let odd = (cx.floor() + cy.floor()).rem_euclid(2.);
-            (f(cx) + (f(cy) - f(cx)) * odd) * 0.75 + 0.25 * noise(px / 2., py / 2.)
         }
         _ => 0.5 + 0.06 * (noise(px / 2., py / 2.) - 0.5),
     };
@@ -115,7 +109,7 @@ pub extern "C" fn touch() {
         let used = |x: &usize| !(s.a[y * w + x].is_zero() && s.p0[y * w + x].is_zero());
         s.span[y] = match (0..w).find(used) { Some(l) => (l as i32, (0..w).rfind(used).unwrap() as i32 + 1), None => (i32::MAX, 0) };
         s.dirty[y] = (0, w as i32);
-        for i in row { optics_at(s, i, par().medium == 1.); }
+        for i in row { optics_at(s, i); }
     }
 }
 #[no_mangle]
@@ -144,7 +138,7 @@ fn reach(span: &[(i32, i32)], y: usize, w: usize) -> (usize, usize) {
 
 fn velocity(s: &mut Sim, p: &Params) {
     let (w, h) = (s.w, s.h);
-    let shy = if p.medium == 0. { 5. } else if p.medium == 1. { 1. } else { -0.4 };
+    let shy = if p.medium == 0. { 5. } else { -0.4 };
     let gate = |v: f32, force: f32, a: F4, b: F4, na: f32, nb: f32, ga: F4, gb: F4| {
         let (d, r, n) = if v > 0. { (a.x(), b, nb) } else { (b.x(), a, na) };
         if d < WET || (r.x() < WET && d + force * 6. < (1. + shy * wax(if v > 0. { gb } else { ga })) * p.pin * (1. + p.ragged * (n - 0.45)) * (1. - p.damp * r.y())) { return 0.; }
@@ -278,7 +272,7 @@ fn react(s: &mut Sim, p: &Params) {
             let i = y * w + x;
             let (mut p0, mut p1) = (s.p0[i], s.p1[i]);
             if s.a[i].is_zero() && p0.is_zero() { continue; }
-            let (mut ax, mut ay, mut az, mut aw) = (s.a[i].x(), s.a[i].y(), s.a[i].z(), s.a[i].w());
+            let (mut ax, mut ay, mut az) = (s.a[i].x(), s.a[i].y(), s.a[i].z());
             let hs = s.sheet[i];
             let edge = if ax > 0. {
                 let ex = ((x as f32 + 0.5) * sx - 0.5).clamp(0., s.ew as f32 - 1.);
@@ -294,16 +288,7 @@ fn react(s: &mut Sim, p: &Params) {
             ay = (ay * (1. - p.evap_s * k - p.dry * 0.06) - 0.00005 * k).max(0.);
             if ax < 0.0015 { ax = 0.; }
             az *= 1. - p.b_decay * k;
-            if ax < WET { az *= 0.9; aw *= 0.9; if az + aw < 1e-6 { az = 0.; aw = 0.; } }
-            if p.nucleate > 0. && ax > 0.15 && aw > 0. && edge < 0.02 {
-                let (cx, cy) = ((x as f32 / 9.).floor(), (y as f32 / 9.).floor());
-                if hash(cx + p.seed * 17.3, cy + p.seed * 17.3) < p.nucleate * k * (aw / ax).min(1.) {
-                    let n = |o: f32| hash(cx + p.seed + o, cy + p.seed + o);
-                    let (dx, dy) = (x as f32 - (cx + 0.25 + 0.5 * n(3.)) * 9., y as f32 - (cy + 0.25 + 0.5 * n(8.)) * 9.);
-                    let r = 0.8 + 2.6 * n(5.).powi(3);
-                    if dx * dx + dy * dy < r * r { az += 3.2; aw *= 0.3; }
-                }
-            }
+            if ax < WET { az *= 0.9; if az < 1e-6 { az = 0.; } }
             let (mut d0, mut d1) = (s.d0[i], s.d1[i]);
             let gran = p1.w() / p0.w().max(1e-5);
             let valley = 1. - hs.x();
@@ -314,13 +299,8 @@ fn react(s: &mut Sim, p: &Params) {
             let (m0, m1) = (p0 * dn - d0 * up, p1 * dn - d1 * up);
             p0 -= m0; p1 -= m1; d0 += m0; d1 += m1;
             if ax == 0. && p0.w() < 1e-5 { d0 += p0; d1 += p1; p0 = F4::ZERO; p1 = F4::ZERO; }
-            if p.lag > 0. && ax > 0.08 {
-                let c = (p.lag * k).max(0.3 * (1. - smooth(0.5, 2., d0.w()))) * smooth(0.5, 0.95, p0.w() / (ax + 1e-4));
-                d0 = d0.mix(p0 * (0.9 / ax), c);
-                d1 = d1.mix(p1 * (0.9 / ax), c);
-            }
-            if x.min(y).min(w - 1 - x).min(h - 1 - y) < 2 { ax *= 0.7; az *= 0.7; aw *= 0.7; p0 = p0 * 0.7; p1 = p1 * 0.7; }
-            s.a[i] = F4::new(ax, ay, az, aw);
+            if x.min(y).min(w - 1 - x).min(h - 1 - y) < 2 { ax *= 0.7; az *= 0.7; p0 = p0 * 0.7; p1 = p1 * 0.7; }
+            s.a[i] = F4::new(ax, ay, az, 0.);
             (s.p0[i], s.p1[i], s.d0[i], s.d1[i]) = (p0.max(F4::ZERO), p1.max(F4::ZERO), d0.max(F4::ZERO), d1.max(F4::ZERO));
         }
     }
@@ -351,7 +331,7 @@ pub extern "C" fn step(n: i32) {
 pub extern "C" fn stamp() {
     let (s, p) = (sim(), par());
     let (w, h, n) = (s.w, s.h, p.count as usize);
-    let (acrylic, water, air) = (p.medium == 1., p.medium == 0., p.tool == 1.);
+    let (water, air) = (p.medium == 0., p.tool == 1.);
     let paste = p.medium == 3. && !air;
     let (kk, ss) = (F4::new(p.ink_k[0], p.ink_k[1], p.ink_k[2], p.ink_k[3]) * p.load, F4::new(p.ink_s[0], p.ink_s[1], p.ink_s[2], p.ink_s[3]) * p.load);
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, 0f32, 0f32);
@@ -372,7 +352,7 @@ pub extern "C" fn stamp() {
                 let len = (dx * dx + dy * dy).sqrt();
                 let (ux, uy) = if len > 1e-3 { (dx / len, dy / len) } else { (1., 0.) };
                 let (qx, qy) = (x as f32 + 0.5 - g[0], y as f32 + 0.5 - g[1]);
-                let r = q[0] * if acrylic { 1. } else { 1. + 0.16 * (hs.y() - 0.5) + 0.1 * (hs.x() - 0.5) };
+                let r = q[0] * (1. + 0.16 * (hs.y() - 0.5) + 0.1 * (hs.x() - 0.5));
                 let (t, side) = (qx * ux + qy * uy, qy * ux - qx * uy);
                 let c = t.clamp(0., len);
                 let dist = ((qx - ux * c).powi(2) + (qy - uy * c).powi(2)).sqrt();
@@ -388,13 +368,11 @@ pub extern "C" fn stamp() {
                     continue;
                 }
                 let ch = (r * r - side * side).max(0.01).sqrt();
-                let ends = if acrylic { 0 } else { (q[2] + 0.5) as i32 };
+                let ends = (q[2] + 0.5) as i32;
                 let a = if ends & 1 == 1 { t - ch } else { (t - ch).max(0.) };
                 let b = if ends & 2 == 2 { t + ch } else { (t + ch).min(len) };
-                let mut hit = if acrylic { q[2] * if q[3] > 0.5 { 1. } else { 1. - dist * dist / (r * r) } } else {
-                    let tip = ((x as f32 + 0.5 - g[2]).powi(2) + (y as f32 + 0.5 - g[3]).powi(2)).sqrt();
-                    (b - a).max(0.) / (2. * ch) + q[1] * (1. - smooth(r * 0.55, r, tip))
-                };
+                let tip = ((x as f32 + 0.5 - g[2]).powi(2) + (y as f32 + 0.5 - g[3]).powi(2)).sqrt();
+                let mut hit = (b - a).max(0.) / (2. * ch) + q[1] * (1. - smooth(r * 0.55, r, tip));
                 if water && !air {
                     let g = wax(s.base[i]);
                     if g > 0. { hit *= 1. + (1.6 * smooth(0.5, 0.8, 0.75 * noise((x as f32 + 0.5) / 7., (y as f32 + 0.5) / 7.) + 0.25 * noise((x as f32 + 0.5) / 3. + 9., (y as f32 + 0.5) / 3. + 9.)) - 1.) * g; }
@@ -435,24 +413,11 @@ pub extern "C" fn stamp() {
             }
             if air { continue; }
             let a = s.a[i];
-            let (mut az, mut ay, mut aw, mut nx) = (a.z(), a.y(), a.w(), ax);
-            if acrylic {
-                let w1 = (ax + p.water * e).min(5.);
-                let (share, keep) = (p.water * e / w1.max(1e-4), w1 / ax.max(1e-4));
-                if p.load > 0. {
-                    let m = if p.water > 0. { (share * share * 2.5).min(1.) } else { cov * 0.7 };
-                    s.p0[i] = (s.p0[i] * keep).mix(kk * w1, m); s.p1[i] = (s.p1[i] * keep).mix(ss * w1, m);
-                    aw += (p.surf * w1 - aw) * m; nx = w1;
-                } else if ax > 0.05 && hash(((x as f32 + 0.5) / 3.).floor() + p.seed, ((y as f32 + 0.5) / 3.).floor() + p.seed) > 0.985 { az += 2.6 * cov; }
-            } else {
-                let dw = p.water * e * (1. - ax / if water { 1.5 } else { 2.2 }).max(0.);
-                nx += dw;
-                ay = if water { (ay + dw * 0.5).min(1.) } else { 0. };
-                let c = if water { p.water * e } else { dw };
-                s.p0[i] += kk * c; s.p1[i] += ss * c;
-                az += (az.max(p.surf) - az) * (e * 2.).min(1.);
-            }
-            s.a[i] = F4::new(nx, ay, az, aw);
+            let dw = p.water * e * (1. - ax / if water { 1.5 } else { 2.2 }).max(0.);
+            let ay = if water { (a.y() + dw * 0.5).min(1.) } else { 0. };
+            let c = if water { p.water * e } else { dw };
+            s.p0[i] += kk * c; s.p1[i] += ss * c;
+            s.a[i] = F4::new(ax + dw, ay, a.z() + (a.z().max(p.surf) - a.z()) * (e * 2.).min(1.), 0.);
             hit_span = (hit_span.0.min(x as i32), x as i32 + 1);
         }
         s.span[y] = join(s.span[y], hit_span);
@@ -472,15 +437,11 @@ fn km(k: F4, sc: F4) -> (F4, F4) {
 }
 fn with_w(v: F4, w: f32) -> F4 { F4::new(v.x(), v.y(), v.z(), w) }
 #[inline(always)]
-fn optics_at(s: &mut Sim, i: usize, layered: bool) {
+fn optics_at(s: &mut Sim, i: usize) {
     let a = s.a[i];
     let (r, t);
     if s.p0[i].is_zero() && s.d0[i].is_zero() { r = F4::ZERO; t = F4::all(1.); }
-    else if layered {
-        let ((r1, t1), (r2, t2)) = (km(s.p0[i], s.p1[i]), km(s.d0[i], s.d1[i]));
-        let m = F4::all(1.) / (F4::all(1.) - r1 * r2);
-        r = r1 + t1 * t1 * r2 * m; t = t1 * t2 * m;
-    } else { (r, t) = km(s.p0[i] + s.d0[i], s.p1[i] + s.d1[i]); }
+    else { (r, t) = km(s.p0[i] + s.d0[i], s.p1[i] + s.d1[i]); }
     s.r[i] = with_w(r, a.x());
     s.t[i] = with_w(t, a.y());
 }
@@ -488,12 +449,11 @@ fn optics_at(s: &mut Sim, i: usize, layered: bool) {
 #[no_mangle]
 pub extern "C" fn bake() {
     let s = sim();
-    let layered = par().medium == 1.;
     for i in 0..s.w * s.h {
         if s.p0[i].is_zero() && s.d0[i].is_zero() && s.a[i].is_zero() { continue; }
-        optics_at(s, i, layered);
+        optics_at(s, i);
         let (r, t, b) = (s.r[i], s.t[i], s.base[i]);
-        s.base[i] = with_w(r + t * t * b / (F4::all(1.) - b * r), if r.w() <= 0.01 { b.w() } else if par().medium == 3. { -b.w().abs() - r.w() * 0.6 } else if layered { b.w().abs() + r.w() * 0.6 } else { b.w() });
+        s.base[i] = with_w(r + t * t * b / (F4::all(1.) - b * r), if r.w() <= 0.01 { b.w() } else if par().medium == 3. { -b.w().abs() - r.w() * 0.6 } else { b.w() });
         for x in [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1] { x[i] = F4::ZERO; }
     }
     touch();
@@ -502,9 +462,9 @@ pub extern "C" fn bake() {
 /// Draws what changed and packs the pixel rows it touched into `top << 16 | bottom`.
 #[no_mangle]
 pub extern "C" fn draw() -> u32 {
-    let (s, layered) = (sim(), par().medium == 1.);
+    let s = sim();
     let (w, h) = (s.w, s.h);
-    for y in 0..h { let (lo, hi) = s.dirty[y]; for x in lo.min(hi)..hi { optics_at(s, y * w + x as usize, layered); } }
+    for y in 0..h { let (lo, hi) = s.dirty[y]; for x in lo.min(hi)..hi { optics_at(s, y * w + x as usize); } }
     let film = |x: f32, y: f32| { // bilinear film height
         let (x, y) = (x.clamp(0., w as f32 - 1.001), y.clamp(0., h as f32 - 1.001));
         let (i, tx, ty) = (y as usize * w + x as usize, x.fract(), y.fract());
@@ -512,7 +472,7 @@ pub extern "C" fn draw() -> u32 {
         let (a, b) = (q(i) + (q(i + 1) - q(i)) * tx, q(i + w) + (q(i + w + 1) - q(i + w)) * tx);
         a + (b - a) * ty
     };
-    let (tooth, body) = ([0.17, 0.10, 0.05][s.paper as usize], if layered { 7. } else { 3. });
+    let tooth = if s.paper == 0 { 0.17 } else { 0.05 };
     let (lx, ly, lz) = { let m = (0.5f32 * 0.5 + 0.62 * 0.62 + 0.95 * 0.95).sqrt(); (-0.5 / m, -0.62 / m, 0.95 / m) };
     let (hx, hy, hz) = { let m = (lx * lx + ly * ly + (lz + 1.) * (lz + 1.)).sqrt(); (lx / m, ly / m, (lz + 1.) / m) };
     let (mut top, mut bottom) = (s.vh, 0);
@@ -542,15 +502,15 @@ pub extern "C" fn draw() -> u32 {
             let all = film_w + bw;
             let j = py * s.vw + px;
             let fine = &s.fine;
-            let fill = if all > 0. { (-all * body).exp() } else { 1. } * tooth;
+            let fill = if all > 0. { (-all * 3.).exp() } else { 1. } * tooth;
             let mut nx = -(fine[(j + 1).min(fine.len() - 1)] - fine[j.saturating_sub(1)]) * fill;
             let mut ny = -(fine[j + fd] - fine[j - fu]) * fill;
             let mut occ = 0f32;
             if all > 0.004 {
-                let g = if layered { 0.52 } else if s.paper == 0 { 0.5 } else { 0.7 } * (1. + 0.5 * waxy);
+                let g = if s.paper == 0 { 0.5 } else { 0.7 } * (1. + 0.5 * waxy);
                 nx -= (film(gx + 1.2, gy) - film(gx - 1.2, gy)) * g;
                 ny -= (film(gx, gy + 1.2) - film(gx, gy - 1.2)) * g;
-                if all > 0.02 && (layered || waxy > 0. || bw > 0.) {
+                if all > 0.02 && (waxy > 0. || bw > 0.) {
                     for k in 1..=5 { let q = (k * k) as f32 * 0.4 + 0.6; occ = occ.max((film(gx - 0.76 * q, gy - 0.94 * q) - all) * 0.55 / q - 0.12); }
                 }
             }
@@ -559,14 +519,14 @@ pub extern "C" fn draw() -> u32 {
             let shade = (nx * lx + ny * ly + nz * lz).max(0.) / lz;
             let sub = base * if s.paper == 0 { 1. - 0.07 * t.w() } else { 1. };
             let mut c = (r + t * t * sub / (F4::all(1.) - sub * r)) * (1. + (shade - 1.) * 0.85);
-            c = c * (1. - (occ * if layered { 1.6 } else { 0.6 }).clamp(0., 0.45));
+            c = c * (1. - (occ * 0.6).clamp(0., 0.45));
             let shine = wet.max(smooth(0.02, 0.2, bw) * 0.6) * (1. - waxy);
             if waxy > 0. { let q = (nx * hx + ny * hy + nz * hz).max(0.); let q = q * q * q; let q = q * q; c = c + F4::all(waxy * 0.07 * q * q); }
             if shine > 0. {
                 let q = (nx * hx + ny * hy + nz * hz).max(0.);
                 let q = q * q; let q = q * q; let q = q * q; let q8 = q; let q = q * q; let q = q * q; let q = q * q; // ^64, then ^72
-                let sky = smooth(0.05, 0.5, (nx * -0.6 + ny * -0.8) * 2. * nz) * if layered { 0.13 } else { 0.07 };
-                c = c + F4::all(shine * (q * q8 * if layered { 0.5 } else { 0.35 } + sky));
+                let sky = smooth(0.05, 0.5, (nx * -0.6 + ny * -0.8) * 2. * nz) * 0.07;
+                c = c + F4::all(shine * (q * q8 * 0.35 + sky));
             }
             let c = c.max(F4::ZERO).min(F4::all(1.)).sqrt() * 4096.;
             let n = hash(px as f32, py as f32);
