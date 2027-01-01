@@ -24,7 +24,7 @@ Colors made with `+` stay on the palette. The painting is kept in the browser an
 | `[` `]`, wheel; `,` `.` | size; flow | `n` | new sheet |
 | arrows, `0`, `g` | tilt the sheet, level it, gravity on or off | `s` | export PNG |
 | `z` | last sheet back, after `n` | `l` | dark or light sheet |
-| | | `r` | hardware or software rendering |
+| `v` | export the time-lapse | `r` | hardware or software rendering |
 
 Gravity: drag the puck to tilt the sheet, click or tap it for off and on. On a phone or tablet, on means the paint follows how the
 device is held (needs https; iOS asks for permission).
@@ -41,11 +41,15 @@ how much the scraper takes off. Clear alcohol has no color of its own: it pushes
 Layers: fresh paint lies over the last dried coat, that over the one before it, and everything older is one hard ground. The scraper takes
 the top one first and only a little of what is below (`test/layers.js`, `test/keep.mjs`).
 
+Time-lapse: every sheet films itself, a frame per half second of moving paint (half as often after each 1200 frames), in the browser
+and never uploaded. The menu exports it as an MP4. It needs WebCodecs with H.264; without that the menu does not offer it.
+
 ## How it works
 
 Everything below is in `src/`, apart from the Rust in `soft/`.
 
 - `sim.js` media constants, pigment optics, sheets. `gpu.js` + `shaders.js`: hardware renderer (WebGL 2, 32-bit float).
+- `film.js`, `mp4.js`: the time-lapse, encoded as it happens and stored beside the painting, and the file around it.
 - `cpu.js` + `soft/`: software renderer, the same equations in Rust, compiled to `soft.wasm` (`npm run wasm`), which is committed. Used when there is no graphics chip.
   A change to the physics has to be made in both `shaders.js` and `soft/src/lib.rs`.
 - `main.js`: input, toolbar, loop. `tape.js`: masking tape. `store.js`: the kept painting (IndexedDB).

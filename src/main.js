@@ -3,6 +3,7 @@ import { GpuSheet } from './gpu.js';
 import { CpuSheet, loadSoft } from './cpu.js';
 import { keep, recall } from './store.js';
 import { Tape } from './tape.js';
+import { Film, canFilm } from './film.js';
 
 const $=s=>document.querySelector(s), root=document.documentElement, stage=$('#c'), ring=$('#ring'), bar=$('#bar'), label=$('#label');
 const query=new URLSearchParams(location.search), touch=matchMedia('(pointer:coarse)').matches, manual=query.has('manual'); // manual: tests drive the clock
@@ -18,7 +19,7 @@ const ICON={
   plus:'<path d="M12 6v12M6 12h12"/>', undo:'<path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3"/>', page:'<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>',
   sun:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>',
   moon:'<path d="M19 14.5A8 8 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>', save:'<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
-  chip:'<path d="M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>', gpu:'<path d="M3 7h18v10H3zM7 17v3M11 17v3M3 4v3"/><circle cx="15" cy="12" r="2.5"/>',
+  film:'<path d="M4 6h16v12H4zM10.5 9.5v5l4-2.5z"/>', chip:'<path d="M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>', gpu:'<path d="M3 7h18v10H3zM7 17v3M11 17v3M3 4v3"/><circle cx="15" cy="12" r="2.5"/>',
   more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="2.6"/>',
   dry:'<path d="M7 4c-2 2.5 2 4 0 6.5M12 4c-2 2.5 2 4 0 6.5M17 4c-2 2.5 2 4 0 6.5M4 15h16M4 19h16"/>',
 };
@@ -88,7 +89,7 @@ function peelAll(){ while(tape.strips.length) lift([tape.strips.pop()]); tape.cl
 // Keeping the work. A dried copy of the sheet goes to the browser's storage soon after each stroke, and now and then while paint moves.
 const last={}; let edits=0, saved=0, moved=false, quiet=0, savedAt=0, saving=false;   // last: newest copy of each sheet
 const touched=()=>{ edits++; quiet=performance.now(); };
-const put=(t,g)=>{ last[t]=g; return keep(t,g).catch(e=>console.warn('Could not store the painting:',e?.message)); };
+const put=(t,g)=>{ last[t]=g; if(g) films[t].store(); return keep(t,g).catch(e=>console.warn('Could not store the painting:',e?.message)); };
 async function autosave(){
   const now=performance.now(), fresh=edits!==saved; if(saving||switching||!(fresh||moved)) return;
   if(!(fresh&&!strokes.size&&now-quiet>1200)&&now-savedAt<20000) return;
@@ -124,7 +125,7 @@ const panels={size:el('div',{class:'panel',id:'sizes',role:'dialog','aria-label'
 bar.append(grip,...toolButtons,opener.size,opener.color,peelButton,pad,opener.more,...Object.values(panels));
 
 let panel=null;
-function toggle(name){ panel=panel===name?null:name; for(const k in panels){ panels[k].classList.toggle('open',k===panel); opener[k].setAttribute('aria-expanded',k===panel); } tell(null); ring.style.opacity=0; place(); }
+function toggle(name){ if(name==='more'&&panel!==name) more(); panel=panel===name?null:name; for(const k in panels){ panels[k].classList.toggle('open',k===panel); opener[k].setAttribute('aria-expanded',k===panel); } tell(null); ring.style.opacity=0; place(); }
 const shut=()=>{ if(panel) toggle(panel); };
 
 const range=name=>{ const i=el('input',{type:'range',min:0,max:1,step:.01,'aria-label':name}), row=el('label',{},`<span>${name}</span>`); row.append(i); panels.size.append(row); return i; };
@@ -152,18 +153,30 @@ function colors(){
 }
 function more(){
   const d=state.theme==='dark', item=(ic,text,key,fn)=>{ const b=button(icon(ic)+`<span>${text}</span>`,text,'',()=>{ shut(); fn(); },{role:'menuitem'}); if(!touch) b.append(el('kbd',{},key)); return b; };
-  panels.more.replaceChildren(item('dry','Dry now','d',dry),item('save','Export PNG','s',save),item(d?'sun':'moon',d?'Light sheet':'Dark sheet','l',()=>setTheme(d?'light':'dark',true)),
+  panels.more.replaceChildren(item('dry','Dry now','d',dry),item('save','Export PNG','s',save),...films[state.theme].any?[item('film','Export time-lapse','v',saveFilm)]:[],item(d?'sun':'moon',d?'Light sheet':'Dark sheet','l',()=>setTheme(d?'light':'dark',true)),
     ...tape.any?[item('peel','Remove all tape','t',peelAll)]:[],...penUsed?[item(fingersToo?'brush':'hand',fingersToo?'Paint with pen only':'Paint with fingers too','f',()=>{ fingersToo=!fingersToo; memory.set('fingers',+fingersToo); more(); })]:[],item('page','New sheet','n',clear),...previous?.theme===state.theme?[item('undo','Last sheet back','z',bringBack)]:[],item(renderer==='software'?'gpu':'chip',renderer==='software'?'Hardware rendering':'Software rendering','r',()=>setRenderer(other())));
 }
 
 function use(id){ if(strokes.size||switching) return; waxInk=null; state.tool=id; state.peel=false; state.clear=id==='alcohol'; if(MEDIUM[id]) sim.suit(state.medium=MEDIUM[id]); if(panel==='color') shut(); colors(); tools(); aim(); wake(); }
-function setTheme(t,store){ if(switching) return; if(t!==state.theme) saveNow(); drop(); waxInk=null; state.theme=t; root.dataset.theme=t; $('meta[name=theme-color]').content=t==='dark'?'#1b1b1d':'#f6f4ee'; if(store) memory.set('theme',t);
+function setTheme(t,store){ if(switching) return; if(t!==state.theme){ saveNow(); films[state.theme].rest(); } drop(); waxInk=null; state.theme=t; root.dataset.theme=t; $('meta[name=theme-color]').content=t==='dark'?'#1b1b1d':'#f6f4ee'; if(store) memory.set('theme',t);
   sim.setTheme(t); if(sim.blank&&last[t]) sim.restore(last[t]); sim.suit(state.medium); tape.strips=strips[t]; tape.now=null; tape.draw(); masked(); more(); wake(); }
 function dry(){ sim.dryLeft=160; touched(); wake(); }
 let previous=null;                              // the sheet put away last, to bring back once
-function clear(){ if(switching||sim.blank) return; drop(); waxInk=null; try{ previous={theme:state.theme,g:sim.groundNow(),strips:tape.strips}; }catch{} tape.clear(); taped(); sim.clear(); sim.suit(state.medium); touched(); more(); wake(); }
-function bringBack(){ if(switching||previous?.theme!==state.theme) return; const p=previous; previous=null; drop(); waxInk=null; sim.restore(p.g); tape.strips=p.strips; tape.draw(); taped(); touched(); more(); wake(); }
-function save(){ sim.draw(); const c=el('canvas',{width:sim.canvas.width,height:sim.canvas.height}), x=c.getContext('2d'); x.drawImage(sim.canvas,0,0); if(tape.any) x.drawImage(tape.canvas,0,0,c.width,c.height); c.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='pigment.png'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1e4); }); }
+function clear(){ if(switching||sim.blank) return; drop(); waxInk=null; try{ previous={theme:state.theme,g:sim.groundNow(),strips:tape.strips,film:films[state.theme]}; }catch{} newFilm(); tape.clear(); taped(); sim.clear(); sim.suit(state.medium); touched(); more(); wake(); }
+function bringBack(){ if(switching||previous?.theme!==state.theme) return; const p=previous; previous=null; drop(); waxInk=null; sim.restore(p.g); films[state.theme].leave(); films[state.theme]=p.film; p.film.again(); tape.strips=p.strips; tape.draw(); taped(); touched(); more(); wake(); }
+function hand(blob,name){ const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),6e4); }
+function save(){ sim.draw(); const c=el('canvas',{width:sim.canvas.width,height:sim.canvas.height}), x=c.getContext('2d'); x.drawImage(sim.canvas,0,0); if(tape.any) x.drawImage(tape.canvas,0,0,c.width,c.height); c.toBlob(b=>hand(b,'pigment.png')); }
+
+// The time-lapse films itself, see film.js.
+const films={light:new Film('light'),dark:new Film('dark')}, scene=()=>[sim.canvas,...tape.any||tape.now?[tape.canvas]:[]], paper=()=>state.theme==='dark'?'#1b1b1d':'#f6f4ee';
+function newFilm(){ const t=state.theme; films[t].leave(); films[t]=new Film(t); }
+async function saveFilm(){
+  const film=films[state.theme]; if(!film.any||switching) return; sim.draw();
+  try{ const b=await film.export(scene(),paper()); if(!b) return; const f=new File([b],'pigment.mp4',{type:b.type});
+    if(touch&&navigator.canShare?.({files:[f]})) try{ return await navigator.share({files:[f]}); }catch(e){ if(e.name==='AbortError') return; }   // on a tablet the share sheet has Save Video
+    hand(b,f.name);
+  }catch(e){ console.warn('Could not export the time-lapse:',e.message); }
+}
 
 // Where the bar is: its center as a share of the window. The style sheet passes the safe areas on.
 let spot=recallJSON('bar',null), haul=null;
@@ -319,7 +332,7 @@ addEventListener('keydown',e=>{
   if(arrow){ e.preventDefault(); return byHand(Math.round((sim.tilt[0]+arrow[0]*.2)*10)/10,Math.round((sim.tilt[1]+arrow[1]*.2)*10)/10); }
   if(k==='escape'){ shut(); document.activeElement?.blur(); }
   if(TOOLS[k-1]) return use(TOOLS[k-1][0]);
-  ({d:dry,n:clear,z:bringBack,t:peelAll,s:save,r:()=>setRenderer(other()),l:()=>setTheme(state.theme==='dark'?'light':'dark',true),0:()=>setGravity('off'),g:toggleGravity,'[':()=>resize(-.05),']':()=>resize(.05),',':()=>setFlow(flow()-.1),'.':()=>setFlow(flow()+.1)})[k]?.();
+  ({d:dry,n:clear,z:bringBack,t:peelAll,s:save,v:saveFilm,r:()=>setRenderer(other()),l:()=>setTheme(state.theme==='dark'?'light':'dark',true),0:()=>setGravity('off'),g:toggleGravity,'[':()=>resize(-.05),']':()=>resize(.05),',':()=>setFlow(flow()-.1),'.':()=>setFlow(flow()+.1)})[k]?.();
 });
 
 // Loop: fixed 60 Hz ticks, fewer substeps when the graphics chip cannot keep up. The next frame is always asked for first:
@@ -327,7 +340,7 @@ addEventListener('keydown',e=>{
 const fit=()=>{ if(!switching){ size(sim,renderer); sheetTape(); masked(); } place(); wake(); };
 const sheetTape=()=>tape.size(innerWidth,innerHeight,Math.min(devicePixelRatio||1,2));
 let then=0, owed=0, slow=0, t, faults=0; addEventListener('resize',()=>{ place(); clearTimeout(t); t=setTimeout(fit,150); });
-function tick(){ brush(); if(!sim.blank){ sim.step(); moved||=!sim.m.still; } idle++; dirty=true; }
+function tick(){ brush(); if(!sim.blank){ sim.step(); moved||=!sim.m.still; if(!sim.m.still||strokes.size||idle<40) films[state.theme].tick(idle); } idle++; dirty=true; }
 function frame(now){
   requestAnimationFrame(frame); if(switching||document.hidden){ then=now; return; }
   const dt=Math.min(100,now-then); then=now; owed=Math.min(owed+dt,slow>21?17:34);         // a slow machine paints in slow motion instead of stuttering
@@ -336,17 +349,20 @@ function frame(now){
       while(owed>=16){ tick(); owed-=16.6; }
       slow=slow*.95+dt*.05; if(slow>24&&sim.quality>.4){ sim.quality-=.1; slow=17; } else if(slow<17.5&&sim.quality<1) sim.quality=Math.min(1,sim.quality+.002); }
     if(dirty) dirty=!!sim.draw(true);
+    if(films[state.theme].due) films[state.theme].shoot(scene(),paper());
     faults=Math.max(0,faults-.01);
   }catch(e){ console.error(e); drop(); owed=0; if(++faults>2||e instanceof WebAssembly.RuntimeError){ faults=0; rebuild(e.message); } }
 }
 
 await start(); sheetTape(); const prefers=matchMedia('(prefers-color-scheme:dark)'), first=query.get('tool');
 if(!query.has('fresh')) for(const t of ['light','dark']) try{ last[t]=await recall(t); }catch(e){ console.warn('No stored painting:',e?.message); }
+if(!manual) await canFilm();
+for(const t of ['light','dark']) if(last[t]) try{ films[t]=await Film.load(t); }catch(e){ console.warn('No stored film:',e?.message); }
 setTheme(query.get('theme')??memory.get('theme')??(prefers.matches?'dark':'light')); use(TOOLS.some(t=>t[0]===first)?first:'watercolor'); setGravity('off'); place(); bar.classList.add('ready');
 if(gravity.can&&memory.get('gravity')==='1') allowed().then(ok=>{ if(ok&&gravity.mode==='off') follow(); },()=>{});   // on last time: again, if that needs no question. Only the button asks, a stray Cancel lasts until the browser quits
 prefers.addEventListener('change',e=>{ if(!memory.get('theme')) setTheme(e.matches?'dark':'light'); });
 if(!manual) setInterval(autosave,500);
-addEventListener('pagehide',saveNow); document.addEventListener('visibilitychange',()=>{ if(document.hidden) saveNow(); else wake(); });
+addEventListener('pagehide',()=>{ saveNow(); films[state.theme].store(); }); document.addEventListener('visibilitychange',()=>{ if(document.hidden){ saveNow(); films[state.theme].rest(); } else wake(); });
 if(query.has('debug')) setInterval(()=>{ const e=sim.gl?.getError(); if(e) console.error('WebGL error',e); },1000);
-if(manual||query.has('debug')) window.pigment={get sim(){return sim},state,use,setTheme,setTilt,tick,strokes,setRenderer,rebuild,last};
+if(manual||query.has('debug')) window.pigment={get sim(){return sim},state,use,setTheme,setTilt,tick,strokes,setRenderer,rebuild,last,films};
 if(manual) sim.draw(); else requestAnimationFrame(frame);
