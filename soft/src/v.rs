@@ -18,6 +18,19 @@ impl F4 {
     #[inline(always)] pub fn max(self, o: F4) -> F4 { F4(f32x4_pmax(self.0, o.0)) }
     #[inline(always)] pub fn abs(self) -> F4 { F4(f32x4_abs(self.0)) }
     #[inline(always)] pub fn sqrt(self) -> F4 { F4(f32x4_sqrt(self.0)) }
+    /// 0 where it is not clearly more than nothing. Also ends NaN, and the denormals that slow a processor down a hundredfold.
+    #[inline(always)] pub fn some(self) -> F4 { F4(v128_and(self.0, f32x4_gt(self.0, f32x4_splat(1e-20)))) }
+    /// smallest of the four
+    #[inline(always)] pub fn least(self) -> f32 {
+        let a = self.min(F4(i32x4_shuffle::<2, 3, 0, 1>(self.0, self.0)));
+        a.min(F4(i32x4_shuffle::<1, 0, 3, 2>(a.0, a.0))).x()
+    }
+    /// adds up to something infinite, not a number or absurd
+    #[inline(always)] pub fn bad(self) -> bool { !((self.x() + self.y() + self.z() + self.w()).abs() < 1e6) }
+    /// the first three as whole numbers
+    #[inline(always)] pub fn trunc(self) -> [usize; 3] { let i = i32x4_trunc_sat_f32x4(self.0); [i32x4_extract_lane::<0>(i) as usize, i32x4_extract_lane::<1>(i) as usize, i32x4_extract_lane::<2>(i) as usize] }
+    /// four bytes, 0 to 255
+    #[inline(always)] pub fn bytes(self) -> u32 { let i = i32x4_trunc_sat_f32x4(self.0); let i = i16x8_narrow_i32x4(i, i); i32x4_extract_lane::<0>(u8x16_narrow_i16x8(i, i)) as u32 }
     /// 1 where self <= o, else 0
     #[inline(always)] pub fn below(self, o: F4) -> F4 { F4(v128_and(f32x4_le(self.0, o.0), f32x4_splat(1.))) }
     #[inline(always)] pub fn is_zero(self) -> bool { !v128_any_true(self.0) }
@@ -41,6 +54,10 @@ op!(Add, add, f32x4_add); op!(Sub, sub, f32x4_sub); op!(Mul, mul, f32x4_mul); op
 impl AddAssign for F4 { #[inline(always)] fn add_assign(&mut self, o: F4) { *self = *self + o } }
 impl SubAssign for F4 { #[inline(always)] fn sub_assign(&mut self, o: F4) { *self = *self - o } }
 
+// f32::min and max compile to jumps, which a processor cannot foresee in an inner loop; these do not.
+#[inline(always)] pub fn fmin(a: f32, b: f32) -> f32 { F4::all(a).min(F4::all(b)).x() }
+#[inline(always)] pub fn fmax(a: f32, b: f32) -> f32 { F4::all(a).max(F4::all(b)).x() }
+
 pub fn hash(x: f32, y: f32) -> f32 {
     let f = |v: f32| v - v.floor();
     let (a, b, c) = (f(x * 0.1031), f(y * 0.1031), f(x * 0.1031));
@@ -55,4 +72,4 @@ pub fn noise(x: f32, y: f32) -> f32 {
     let t = a + (b - a) * u;
     t + (c + (d - c) * u - t) * v
 }
-pub fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0., 1.); t * t * (3. - 2. * t) }
+pub fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = fmin(fmax((x - a) / (b - a), 0.), 1.); t * t * (3. - 2. * t) }
