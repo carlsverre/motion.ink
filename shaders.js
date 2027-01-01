@@ -2,7 +2,8 @@
 //   A  = film height w, paper saturation s, surfactant b, how much of the height is alcohol
 //   V  = velocity on the right/bottom cell faces (xy), external surface force (zw)
 //   P0 = suspended pigment absorption K.rgb, mass     P1 = scattering S.rgb, granulating mass
-//   D0, D1 = the same two for pigment settled on the sheet
+//   D0, D1 = the same two for the last coat: pigment settled on the sheet, or dried wax
+//   C0, C1 = the same two for the coat below that one; what is older still is color in B
 //   B  = everything dried, until something wet dissolves it: color, relief (negative where the surface is wax)
 //   H  = sheet: height, contact line roughness, fibre conductance, broad noise (minus 2 under tape)
 //   E  = blurred wet mask, for faster drying near the contact line
@@ -324,7 +325,7 @@ export const STAMP_FORCE = HEAD + '#define FORCE\n' + STAMP_;
 // -, pressure. It shears off what stands above it and pushes that along as a ridge, which stays as a pile where the knife stops.
 // It is rough: it skips, its nicks leave lines, the tooth keeps its share, and what sticks gives way a little with every pass.
 const SCRAPE_ = NOISE + `
-uniform sampler2D A, P0, P1, D0, D1, H, B; uniform vec4 seg[16], sr[16]; uniform int medium; uniform float seed; uniform vec3 bare;
+uniform sampler2D A, P0, P1, D0, D1, C0, C1, H, B; uniform vec4 seg[16], sr[16]; uniform int medium, below; uniform float seed; uniform vec3 bare;
 #ifdef FILM
 layout(location=0) out vec4 oA; layout(location=1) out vec4 o0; layout(location=2) out vec4 o1;
 #elif defined(GROUND)
@@ -332,16 +333,20 @@ out vec4 oB;
 #else
 layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
 #endif
-// How much stays of the film (x), the last dried coat (y), the older ground's relief (z) and color (w) where the edge goes over.
-// Each protects what lies under it, and the older, the harder: a coat gives way slowly, the ground ten times slower.
-float coat(ivec2 c){ return texelFetch(D0,c,0).w/1.5*WAX(vec4(texelFetch(B,c,0).a)); }          // height of a dried coat of wax
+// How much stays of the film, the last coat, the one below it and the ground where the edge goes over. The knife works from the top:
+// a layer is shielded by what lies on it, and by what still lies on it nearby, so the next one only gives a little until this one is gone.
+// Loose dust shields nothing.
+vec2 coats(ivec2 c){ return vec2(texelFetch(D0,c,0).w,texelFetch(C0,c,0).w)/1.5*WAX(vec4(texelFetch(B,c,0).a)); }     // height of dried wax
+vec3 mass(ivec2 c){ c=clamp(c,ivec2(0),N-1); return smoothstep(.03,.3,vec3(min(texelFetch(P0,c,0).w,4.*texelFetch(A,c,0).x),texelFetch(D0,c,0).w,texelFetch(C0,c,0).w)); }
 vec4 stay(ivec2 c, float side, float run){
   vec4 h=texelFetch(H,c,0); if(TAPE(h)) return vec4(1); vec2 x=vec2(c)+.5;
-  float w=texelFetch(A,c,0).x, m=texelFetch(P0,c,0).w, dry=texelFetch(D0,c,0).w, old=coat(c), r=sr[0].x, press=sr[0].w, low=1.-h.x;
+  vec2 old=coats(c); float w=texelFetch(A,c,0).x, r=sr[0].x, press=sr[0].w, low=1.-h.x;
   float nick=smoothstep(.66,.8,vn(vec2(side*min(.5,11./r)+seed,run*.008))), skip=smoothstep(.54,.74,.65*vn(x/5.5+seed)+.35*vn(x/2.1-seed)), crumb=smoothstep(.78,.85,vn(x/2.4+seed*3.));
   float rough=clamp(.8*nick+skip*(1.3-press),0.,1.), gap=(medium==3?.05+.3*low:.025+.07*low)*(1.5-press)+rough*(medium==3?.6:.2)+crumb*.3, give=(.05+.2*press)*(1.-.6*low)*(1.-.7*rough);
-  float film=w>gap?gap/w:mix(.08+.5*rough,1.-give,smoothstep(.004,.02,w)), free=1.-smoothstep(.02,.2,medium==3?w:m*.3), deep=free*(1.-smoothstep(.05,.6,dry)), edge=gap*1.3+.08;
-  return vec4(film, 1.-free*(old>edge?(1.-edge/old)*(.2+.5*press):give*.6), 1.-deep*.1*give, 1.-deep*.1*give);
+  float film=w>gap?gap/w:mix(.08+.5*rough,1.-give,smoothstep(.004,.02,w)), edge=gap*1.3+.08;   // loose dust goes along
+  vec3 near=.25*(mass(c+ivec2(6,0))+mass(c-ivec2(6,0))+mass(c+ivec2(0,6))+mass(c-ivec2(0,6))), open=(1.-mass(c))*(1.-.86*near);
+  vec2 cut; for(int i=0;i<2;i++) cut[i]=old[i]>edge?(1.-edge/old[i])*(.2+.5*press):give*1.2;
+  return vec4(film, 1.-open.x*cut.x, 1.-open.x*open.y*cut.y, 1.-open.x*open.y*open.z*.25*give);
 }
 void main(){
   q=ivec2(gl_FragCoord.xy); vec2 x=vec2(q)+.5, d=seg[0].zw-seg[0].xy, y=x-seg[0].xy; float L=length(d), r=sr[0].x; vec2 u=d/max(L,1e-4);
@@ -352,15 +357,15 @@ void main(){
   if(part==2){                                   // in front of the edge: all that came off along this line
     int n=int(clamp(ceil(L),1.,12.)); float share=(L/float(n))*1.5*(1.-(t-L)/T*.667)/T;
     for(int i=0;i<n;i++){ float a=L*(float(i)+.5)/float(n); ivec2 c=ivec2(floor(x-u*(t-a))); if(c.x<0||c.y<0||c.x>=N.x||c.y>=N.y) continue;
-      vec4 k=(1.-stay(c,side,sr[0].y+a))*share; gA+=texelFetch(A,c,0)*k.x; if(medium==3) gA.x+=coat(c)*k.y;
-      g0+=texelFetch(P0,c,0)*k.x+texelFetch(D0,c,0)*k.y; g1+=texelFetch(P1,c,0)*k.x+texelFetch(D1,c,0)*k.y; }
+      vec4 k=(1.-stay(c,side,sr[0].y+a))*share; gA+=texelFetch(A,c,0)*k.x; if(medium==3) gA.x+=dot(coats(c),k.yz);
+      g0+=texelFetch(P0,c,0)*k.x+texelFetch(D0,c,0)*k.y+texelFetch(C0,c,0)*k.z; g1+=texelFetch(P1,c,0)*k.x+texelFetch(D1,c,0)*k.y+texelFetch(C1,c,0)*k.z; }
   }
 #ifdef FILM
   vec4 a=F(A,ivec2(0)); oA=vec4(a.x*s.x,a.y,a.zw*s.x)+vec4(gA.x,0,gA.zw); o0=F(P0,ivec2(0))*s.x+g0; o1=F(P1,ivec2(0))*s.x+g1;
 #elif defined(GROUND)
-  vec4 b=F(B,ivec2(0)); oB=vec4(mix(bare,b.rgb,s.w),sign(b.a)*max(0.,abs(b.a)*s.z-.6*coat(q)*(1.-s.y)));
+  vec4 b=F(B,ivec2(0)); oB=vec4(mix(bare,b.rgb,s.w),sign(b.a)*max(0.,abs(b.a)*s.w-.6*dot(coats(q),1.-s.yz)));
 #else
-  o0=F(D0,ivec2(0))*s.y; o1=F(D1,ivec2(0))*s.y;
+  if(below==1){ o0=F(C0,ivec2(0))*s.z; o1=F(C1,ivec2(0))*s.z; } else { o0=F(D0,ivec2(0))*s.y; o1=F(D1,ivec2(0))*s.y; }
 #endif
 }`;
 export const SCRAPE_FILM = HEAD + '#define FILM\n' + SCRAPE_;
@@ -410,26 +415,32 @@ void main(){ vec2 p=gl_FragCoord.xy*k, i=floor(p-.5), f=p-.5-i;
 // Kubelka-Munk: each layer's reflectance and transmittance from its absorption and scattering.
 // With bake set it writes the finished color and relief, which becomes the ground for a new medium.
 export const OPTICS = HEAD + `
-uniform sampler2D A, P0, P1, D0, D1, B; uniform int medium, bake;
+uniform sampler2D A, P0, P1, D0, D1, C0, C1, B; uniform int medium, bake;
 layout(location=0) out vec4 oR; layout(location=1) out vec4 oT;
 void km(vec3 K, vec3 S, out vec3 R, out vec3 T){
   S=max(S,vec3(1e-4)); vec3 a=1.+max(K,vec3(1e-6))/S, b=sqrt(a*a-1.), x=min(b*S,vec3(18.));
   vec3 s=sinh(x), c=a*s+b*cosh(x); R=s/c; T=b/c;
 }
+void over(vec3 K, vec3 S, inout vec3 R, inout vec3 T){ if(K+S==vec3(0)) return; vec3 r,t,m; km(K,S,r,t); m=1./(1.-R*r); R+=T*T*r*m; T*=t*m; }   // with a layer below it
 void main(){ q=ivec2(gl_FragCoord.xy); vec4 a=F(A,ivec2(0));
-  vec3 k=F(P0,ivec2(0)).rgb, s=F(P1,ivec2(0)).rgb, dk=F(D0,ivec2(0)).rgb, ds=F(D1,ivec2(0)).rgb, R, T;
-  if(medium==3){ vec3 r,t,m; km(k,s,R,T); km(dk,ds,r,t); if(bake==2){ R=r; T=t; } else { m=1./(1.-R*r); R=R+T*T*r*m; T=T*t*m; } }   // wax lies on the last coat, wet paint mixes with it
-  else km(k+dk,s+ds,R,T);
-  if(bad(vec4(R+T,a.x))){ R=vec3(0); T=vec3(1); a=vec4(0); }
-  if(bake>0){ vec4 b=F(B,ivec2(0)); if(bake==2&&(medium!=3||F(P0,ivec2(0)).w<1e-3)){ oR=b; return; }   // 2: only what gets a new coat on top
-    oR=vec4(R+T*T*b.rgb/(1.-b.rgb*R), medium==3&&a.x>.01 ? -abs(b.a)-a.x*.6 : b.a); return; }
+  vec4 p=F(P0,ivec2(0)), d=F(D0,ivec2(0)); vec3 s=F(P1,ivec2(0)).rgb, ds=F(D1,ivec2(0)).rgb, ck=F(C0,ivec2(0)).rgb, cs=F(C1,ivec2(0)).rgb, R, T;
+  if(bake==1){                                    // drying: a new coat of wax presses the lowest coat into the ground
+    vec4 b=F(B,ivec2(0)); oR=b; if(medium!=3||p.w<1e-3) return;
+    if(d.w>=1e-3){ km(ck,cs,R,T); R+=T*T*b.rgb/(1.-b.rgb*R); if(!bad(vec4(R,1))) oR.rgb=R; }
+    if(a.x>.01) oR.a=-abs(b.a)-a.x*.6; return; }
+  if(medium==3){ km(p.rgb,s,R,T); over(d.rgb,ds,R,T); } else km(p.rgb+d.rgb,s+ds,R,T);   // wax lies on the last coat, wet paint mixes with it
+  over(ck,cs,R,T); if(bad(vec4(R+T,a.x))){ R=vec3(0); T=vec3(1); a=vec4(0); }
   oR=vec4(R,a.x); oT=vec4(T,a.y);
 }`;
 
-// Drying: the film becomes the last coat, which is still pigment. A coat of wax presses the one before it into the ground.
+// Drying: the film becomes the last coat, which is still pigment. A coat of wax pushes the last one down (below: that one's turn).
+// Where the last coat is gone, the one below takes its place.
 export const COAT = HEAD + `
-uniform sampler2D P0, P1, D0, D1; uniform int medium; layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
-void main(){ q=ivec2(gl_FragCoord.xy); vec4 p=F(P0,ivec2(0)); float keep=medium==3&&p.w>=1e-3?0.:1.; o0=p+F(D0,ivec2(0))*keep; o1=F(P1,ivec2(0))+F(D1,ivec2(0))*keep; if(bad(o0+o1)) o0=o1=vec4(0); }`;
+uniform sampler2D P0, P1, D0, D1, C0, C1; uniform int medium, below; layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
+void main(){ q=ivec2(gl_FragCoord.xy); vec4 p=F(P0,ivec2(0)), d=F(D0,ivec2(0)); bool fresh=medium==3&&p.w>=1e-3, had=d.w>=1e-3;
+  if(below==1){ bool up=!fresh&&!had; if(fresh&&had){ o0=d; o1=F(D1,ivec2(0)); } else if(up){ o0=o1=vec4(0); } else { o0=F(C0,ivec2(0)); o1=F(C1,ivec2(0)); } }
+  else { o0=p; o1=F(P1,ivec2(0)); if(!fresh){ if(had){ o0+=d; o1+=F(D1,ivec2(0)); } else { o0+=F(C0,ivec2(0)); o1+=F(C1,ivec2(0)); } } }
+  if(bad(o0+o1)) o0=o1=vec4(0); }`;
 
 export const SHOW = `#version 300 es
 precision highp float; precision highp sampler2D;

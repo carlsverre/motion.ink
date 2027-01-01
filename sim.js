@@ -15,6 +15,24 @@ export const MEDIA = {
 // Water and alcohol share one film. What either does is set by these; in between it is mixed cell by cell.
 export const KNOBS=['G','relief','sigma','mu','visc','marB','pin','ragged','damp','finger','mar','diff','capD','absorb','evap','evapEdge','evapS','settle','lift','bDecay','tilt','shy','crest','dissolve','scrub','wick','grit','spare'];
 
+// What a painting consists of, in the order of copies: film, its pigment, the last coat, the one below it, the ground
+export const LAYERS=['A','P0','P1','D0','D1','C0','C1','B'];
+
+// A layer as half floats, without the runs of 64 cells that hold nothing (or, for the ground, the bare sheet).
+const F=new Float32Array(1), U=new Uint32Array(F.buffer), RUN=256; let halves;
+export function pack(a,bare){
+  const u=new Uint32Array(a.buffer,a.byteOffset,a.length), runs=[], B=bare??[0,0,0,0];
+  for(let r=0;r<a.length;r+=RUN){ const end=Math.min(a.length,r+RUN); let i=r; if(bare) while(i<end&&Math.abs(a[i]-B[i&3])<1e-3) i++; else while(i<end&&!u[i]) i++; if(i<end) runs.push(r/RUN); }
+  const data=new Uint16Array(runs.length*RUN);
+  runs.forEach((r,k)=>{ const o=r*RUN, n=Math.min(RUN,a.length-o), to=k*RUN; for(let i=0;i<n;i++){ const x=u[o+i], e=x&0x7fffffff; data[to+i]=e<0x38800000?0:(x>>>16&0x8000)|(e>=0x477fe000?0x7bff:(e-0x38000000+0x1000)>>>13); } });
+  return {runs:Uint32Array.from(runs),data};
+}
+export function unpack({runs,data},n,bare){
+  halves??=Float32Array.from({length:65536},(_,h)=>{ const e=h>>10&31, m=h&1023; U[0]=(h&0x8000)<<16|(e?(e+112)<<23|m<<13:0); return F[0]; });
+  const a=new Float32Array(n); if(bare) for(let i=0;i<n;i++) a[i]=bare[i&3];
+  runs.forEach((r,k)=>{ const o=r*RUN, l=Math.min(RUN,n-o), at=k*RUN; for(let i=0;i<l;i++) a[o+i]=halves[data[at+i]]; }); return a;
+}
+
 // diffuse reflectance of the bare sheet, linear
 export const SHEET = { light:[.925,.91,.87], dark:[.0098,.0100,.0112] };
 
@@ -66,15 +84,18 @@ export class Sheet {
     if(!this.blank) this.sheets[old]=this.snapshot(); this.theme=t;
     const s=this.sheets[t]; if(s){ delete this.sheets[t]; this.load(s); } else this.clear();
   }
-  // A dried copy of the painting, null if there is none: {data: r,g,b and relief of every cell, w, h, scale, kind}.
-  // ground(), of the renderers, does the same without making the painter wait.
-  groundNow(){ return this.blank?null:{...this.dried(),kind:this.kind}; }
-  // Puts such a copy on the sheet instead of what is there.
+  // A copy of the painting, every layer as it is, wet or dry; null if there is none. ground(), of the renderers, gives the same
+  // without making the painter wait. Small enough to store: half floats, and nothing for where nothing is.
+  head(){ return {w:this.w,h:this.h,scale:this.scale,kind:this.kind,medium:Object.keys(MEDIA).find(k=>MEDIA[k]===this.m),old:this.old,bare:[...SHEET[this.theme],0]}; }
+  groundNow(){ if(this.blank) return null; const g=this.head(); return {...g,packs:this.readLayers().map((d,i)=>pack(d,i===7?g.bare:null))}; }
+  // Puts such a copy on the sheet instead of what is there. Copies from before there were layers hold only a dried ground, in data.
   restore(g){
-    if(!(g?.w>0&&g.h>0&&g.scale>0&&g.data?.length>=g.w*g.h*4)) throw Error('This is not a painting.');
-    this.clear(); this.kind=g.kind===2?2:0; this.grid((g.w-.99)/g.scale,(g.h-.99)/g.scale); this.papers(); this.putGround(g); this.old=true; this.blank=false;
+    const n=g?.w*g?.h*4; if(!(g?.w>0&&g.h>0&&g.scale>0&&(g.data?.length>=n||g.packs?.length===LAYERS.length))) throw Error('This is not a painting.');
+    const layers=LAYERS.map((_,i)=>g.packs?unpack(g.packs[i],n,i===7?g.bare:null):i===7?g.data:null), bare=[...SHEET[this.theme],0];
+    this.clear(); this.kind=g.kind===2?2:0; this.grid((g.w-.99)/g.scale,(g.h-.99)/g.scale); this.papers(); this.m=MEDIA[g.medium]??MEDIA.watercolor; const {w,h,scale}=this;
+    this.writeLayers(layers.map((data,i)=>data&&(w===g.w&&h===g.h&&scale===g.scale?data:resample({data,w:g.w,h:g.h,scale:g.scale},w,h,scale,i===7?bare:[0,0,0,0])))); this.old=g.packs?!!g.old:true; this.blank=false;
   }
-  // Takes over both sheets of another renderer. They arrive dry; the other one keeps what it has.
+  // Takes over both sheets of another renderer. The other one keeps what it has.
   adopt(o){
     const here=o.theme, away=Object.keys(o.sheets)[0], all=[[here,o.groundNow()]];
     if(away){ o.setTheme(away); all.unshift([away,o.groundNow()]); o.setTheme(here); }

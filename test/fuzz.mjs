@@ -21,7 +21,7 @@ const DO={
   size(){ sim.resize(...size(),one([1,2,.5,3]),one([2e4,6e4,12e4])); },
 poison(){ if(sim.blank) return; const A=sim.layer(0); for(let t=0;t<50;t++){ const i=R(sim.w*sim.h)|0; if(A[i*4]>.01){ sim.layer(R(5)|0)[i*4+(R(4)|0)]=one(odd); break; } } },   // in wet paint; must heal by itself, see below
   tape(){ if(R()<.5) return sim.setMask(null); const x=R(sim.w)|0, y=R(sim.h)|0; sim.setMask(Uint8Array.from({length:sim.w*sim.h},(_,i)=>+(Math.abs(i%sim.w-x)<9||Math.abs((i/sim.w|0)-y)<5))); },
-  async keep(){ const live=[0,1,2,3,4,5].map(i=>sim.layer(i).slice()), g=await sim.ground(); if(g) for(const v of g.data) if(!Number.isFinite(v)) throw Error('bad value in a copy'); if(g){ for(const i of [0,1,2,3,4,5]){ const l=sim.layer(i); live[i].forEach((v,j)=>{ if(!Object.is(v,l[j])) throw Error('copying changed the painting'); }); } kept=g; } },
+  async keep(){ const live=[0,1,2,3,4,5,6,7].map(i=>sim.layer(i).slice()), g=await sim.ground(); if(g) for(const p of g.packs) for(const v of p.data) if((v&0x7c00)===0x7c00) throw Error('bad value in a copy'); if(g){ for(const i of [0,1,2,3,4,5,6,7]){ const l=sim.layer(i); live[i].forEach((v,j)=>{ if(!Object.is(v,l[j])) throw Error('copying changed the painting'); }); } kept=g; } },
   back(){ if(kept) sim.restore(kept); }, async renderer(){ if(R()<.3){ const n=await fresh(); n.resize(...size(),1,6e4); n.adopt(sim); sim=n; } },
 };
 const names=Object.keys(DO), often=['stroke','stroke','stroke','run','run','draw']; sim.resize(500,300,1,6e4); sim.draw();
@@ -32,7 +32,7 @@ for(;Date.now()<until;n++){
     const t=performance.now(); await DO[what](); slow[what]=Math.max(slow[what]??0,Math.round(performance.now()-t));
     if(n%20===19){ // after a tick of flow and drying no cell may hold anything but a sound number
       if(sim.m.still) sim.begin('watercolor'); else if(sim.blank) continue; sim.step(); sim.draw();
-      for(let i=0;i<6;i++){ const l=sim.layer(i); for(let j=0;j<l.length;j++) if(!(Math.abs(l[j])<2e6)) throw Error(`layer ${i} cell ${j>>2} holds ${l[j]}`); } }
+      for(let i=0;i<8;i++){ const l=sim.layer(i); for(let j=0;j<l.length;j++) if(!(Math.abs(l[j])<2e6)) throw Error(`layer ${i} cell ${j>>2} holds ${l[j]}`); } }
     most=Math.max(most,sim.x.memory.buffer.byteLength);
   }catch(e){ console.log(`seed ${seed}, action ${n}, ${sim.w}x${sim.h} of ${sim.canvas.width}x${sim.canvas.height}: ${e.stack}\nbefore: ${log.join(' ')}`); process.exit(1); }
 }

@@ -1,5 +1,5 @@
 // Software renderer: the same steps in WebAssembly SIMD (soft/src/lib.rs), drawn to a 2D canvas.
-import { Sheet, SHEET, MEDIA, KNOBS, resample } from './sim.js';
+import { Sheet, SHEET, MEDIA, KNOBS, resample, LAYERS } from './sim.js';
 
 // order of Params in lib.rs: the knobs of water, those of alcohol, these and the arrays in set()
 const FIELDS=['slopeX','slopeY','k','seed','dry','medium','tool','water','load','surf','count','ground'];
@@ -20,18 +20,17 @@ export class CpuSheet extends Sheet {
   // A piece of tape came off: [x0,y0,x1,y1,width] in css pixels. Call it after the mask without that piece is set.
   seam(piece){ this.x.seam(...piece.map(v=>v*this.scale)); }
   // mask: one byte per cell, 1 under tape; null takes all of it off
-  setMask(mask){ this.mask=mask; const s=this.layer(6); for(let i=0,j=3;j<s.length;i++,j+=4){ const v=s[j]<-.5?s[j]+2:s[j]; s[j]=mask?.[i]?v-2:v; } }
+  setMask(mask){ this.mask=mask; const s=this.layer(8); for(let i=0,j=3;j<s.length;i++,j+=4){ const v=s[j]<-.5?s[j]+2:s[j]; s[j]=mask?.[i]?v-2:v; } }
   layer(i){ return new Float32Array(this.x.memory.buffer,this.x.layer(i),this.w*this.h*4); }
-  layers(){ return {w:this.w,h:this.h,scale:this.scale,d:this.blank?null:[0,1,2,3,4,5].map(i=>this.layer(i).slice())}; }
+  layers(){ return {w:this.w,h:this.h,scale:this.scale,d:this.blank?null:LAYERS.map((_,i)=>i).map(i=>this.layer(i).slice())}; }
   putLayers(l){ if(!l.d) return; const {w,h,scale}=this, same=w===l.w&&h===l.h&&scale===l.scale, bare=[...SHEET[this.theme],0];
-    l.d.forEach((data,i)=>this.layer(i).set(same?data:resample({...l,data},w,h,scale,i===5?bare:[0,0,0,0]))); this.set({medium:this.m.id}); this.x.touch(); }
+    l.d.forEach((data,i)=>this.layer(i).set(same?data:resample({...l,data},w,h,scale,i===7?bare:[0,0,0,0]))); this.set({medium:this.m.id}); this.x.touch(); }
   drop(){}
   wipe(rgb){ this.set({medium:this.m.id}); this.x.clear(...rgb); }
   bakePass(){ this.set({medium:this.m.id}); this.x.bake(); }
-  // the address first: making room for the copy may move the memory
-  dried(){ const {w,h,scale}=this; this.set({medium:this.m.id}); const at=this.x.ground(); return {data:new Float32Array(this.x.memory.buffer,at,w*h*4).slice(),w,h,scale}; }
+  readLayers(){ return LAYERS.map((_,i)=>this.layer(i)); }
   async ground(){ return this.groundNow(); }
-  putGround(g){ this.layer(5).set(resample(g,this.w,this.h,this.scale,[...SHEET[this.theme],0])); this.set({medium:this.m.id}); this.x.touch(); }
+  writeLayers(l){ l.forEach((d,i)=>{ if(d) this.layer(i).set(d); }); this.set({medium:this.m.id}); this.x.touch(); }
   stampPass(u){ this.set(u); if(u.tool===2) this.x.scrape(...u.bare); else this.x.stamp(); }
   stepPass(u,n){ this.set(u); this.x.step(n); }
   meltPass(u){ this.x.melt(u.dt,...u.bare); }

@@ -9,7 +9,7 @@ const stroke=(ink,o={})=>{ let x=R()*w, y=R()*h, run=0; const r=3+R()*40; for(le
 sim.suit('watercolor'); sim.begin('watercolor'); for(const i of inks) stroke(i);
 const mask=new Uint8Array(w*h); for(let y=0;y<h;y++) for(let x=0;x<w;x++) if(Math.abs(x-150)<5||Math.abs(y-x*.3-40)<2||Math.hypot(x-60,y-140)<20) mask[y*w+x]=1;
 sim.setMask(mask);
-const read=()=>[0,1,2,3,4,5].map(i=>sim.layer(i).slice()), worst=(a,b)=>{ let m=0; a.forEach((l,k)=>{ for(let i=0;i<mask.length;i++) if(mask[i]) for(let c=0;c<4;c++) m=Math.max(m,Math.abs(l[i*4+c]-b[k][i*4+c])); }); return m; };
+const read=()=>[0,1,2,3,4,5,6,7].map(i=>sim.layer(i).slice()), worst=(a,b)=>{ let m=0; a.forEach((l,k)=>{ for(let i=0;i<mask.length;i++) if(mask[i]) for(let c=0;c<4;c++) m=Math.max(m,Math.abs(l[i*4+c]-b[k][i*4+c])); }); return m; };
 const before=read(); let bad=0; const check=(what,a)=>{ const d=worst(a,read()); console.log(what.padEnd(34),d===0?'unchanged':'CHANGED by '+d); bad+=d!==0; };
 for(let i=0;i<4;i++) stroke(inks[i%3]); check('watercolor over and around',before);
 stroke(inks[1],{air:true}); check('air',before); stroke(null,{scrape:true,knife:true}); check('scraping',before); sim.tilt=[.7,.7]; for(let i=0;i<300;i++) sim.step(); check('tilted for five seconds',before);

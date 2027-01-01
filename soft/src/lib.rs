@@ -33,7 +33,7 @@ struct Sim {
     w: usize, h: usize, vw: usize, vh: usize, view: f32,
     a: Vec<F4>, p0: Vec<F4>, p1: Vec<F4>, v: Vec<F4>,
     a2: Vec<F4>, p02: Vec<F4>, p12: Vec<F4>, v2: Vec<F4>,
-    d0: Vec<F4>, d1: Vec<F4>, base: Vec<F4>, sheet: Vec<F4>, inv: Vec<f32>,
+    d0: Vec<F4>, d1: Vec<F4>, c0: Vec<F4>, c1: Vec<F4>, base: Vec<F4>, sheet: Vec<F4>, inv: Vec<f32>,
     /// reflectance and film height, transmittance and wetness, height of everything: what draw() looks at
     r: Vec<F4>, t: Vec<F4>, top: Vec<f32>,
     edge: Vec<f32>, edge2: Vec<f32>, ew: usize, eh: usize,
@@ -44,7 +44,7 @@ struct Sim {
     left: Vec<(i32, i32)>, odd: usize,
     /// what the fluid lies on, as water and as alcohol feel it: paper, and wax with its grooves
     bed: Vec<[f32; 2]>,
-    f0: Vec<[F4; 3]>, copy: Vec<F4>,
+    f0: Vec<[F4; 3]>,
 }
 
 static mut SIM: Option<Sim> = None;
@@ -99,9 +99,9 @@ pub extern "C" fn alloc(w: usize, h: usize, vw: usize, vh: usize, view: f32) {
     unsafe {
         SIM = None;
         SIM = Some(Sim {
-            w, h, vw, vh, view, a: z(), p0: z(), p1: z(), v: z(), a2: z(), p02: z(), p12: z(), v2: z(), d0: z(), d1: z(), base: z(), sheet: z(),
+            w, h, vw, vh, view, a: z(), p0: z(), p1: z(), v: z(), a2: z(), p02: z(), p12: z(), v2: z(), d0: z(), d1: z(), c0: z(), c1: z(), base: z(), sheet: z(),
             inv: vec![0.; n], r: z(), t: z(), top: vec![0.; n], edge: vec![0.; ew * eh], edge2: vec![0.; ew * eh], ew, eh,
-            fine: vec![0.; vw * vh], img: vec![0; vw * vh], lut, paper: 0, span: vec![(i32::MAX, 0); h], dirty: vec![(0, w as i32); h], left: vec![(i32::MAX, 0); h], odd: 0, f0: vec![[F4::ZERO; 3]; w], copy: vec![], bed: vec![[0.; 2]; n],
+            fine: vec![0.; vw * vh], img: vec![0; vw * vh], lut, paper: 0, span: vec![(i32::MAX, 0); h], dirty: vec![(0, w as i32); h], left: vec![(i32::MAX, 0); h], odd: 0, f0: vec![[F4::ZERO; 3]; w], bed: vec![[0.; 2]; n],
         });
     }
 }
@@ -125,9 +125,9 @@ pub extern "C" fn paper(kind: i32, scale: f32, dpr: f32) {
 /// Masked with tape: a wall, and nothing under it changes.
 #[inline(always)]
 fn taped(sheet: F4) -> bool { sheet.w() < -0.5 }
-/// Address of a layer, for snapshots and the mask: A, P0, P1, D0, D1, base, sheet
+/// Address of a layer, for snapshots and the mask: A, P0, P1, D0, D1, C0, C1, base, sheet
 #[no_mangle]
-pub extern "C" fn layer(i: i32) -> *mut F4 { let s = sim(); [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1, &mut s.base, &mut s.sheet][i as usize].as_mut_ptr() }
+pub extern "C" fn layer(i: i32) -> *mut F4 { let s = sim(); [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1, &mut s.c0, &mut s.c1, &mut s.base, &mut s.sheet][i as usize].as_mut_ptr() }
 #[no_mangle]
 pub extern "C" fn image() -> *const u32 { sim().img.as_ptr() }
 /// Everything may have changed from outside: find the wet spans again, draw it all.
@@ -147,7 +147,7 @@ pub extern "C" fn touch() {
 #[no_mangle]
 pub extern "C" fn clear(r: f32, g: f32, b: f32) {
     let s = sim();
-    for x in [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1] { x.fill(F4::ZERO); }
+    for x in [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1, &mut s.c0, &mut s.c1] { x.fill(F4::ZERO); }
     s.base.fill(F4::new(r, g, b, 0.));
     touch();
 }
@@ -574,7 +574,7 @@ pub extern "C" fn seam(x0: f32, y0: f32, x1: f32, y1: f32, width: f32) {
             let at = |o: f32| (y as f32 + 0.5 + ny * o).clamp(0., h as f32 - 1.) as usize * w + (x as f32 + 0.5 + nx * o).clamp(0., w as f32 - 1.) as usize;
             let (a, b) = (at(-d - 1.7f32.min(0.5 * width)), at(1.7 - d));
             if taped(s.sheet[b]) { continue; }
-            for q in [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1, &mut s.base] { q[i] = q[b].mix(q[a], c); }
+            for q in [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1, &mut s.c0, &mut s.c1, &mut s.base] { q[i] = q[b].mix(q[a], c); }
             hit_span = (hit_span.0.min(x as i32), x as i32 + 1);
         }
         if hit_span.0 < hit_span.1 { s.span[y] = join(s.span[y], hit_span); s.dirty[y] = join(s.dirty[y], hit_span); }
@@ -594,14 +594,16 @@ pub extern "C" fn scrape(br: f32, bg: f32, bb: f32) {
     let m = r + most * 1.6 + 8.;
     let lim = |v: f32, n: usize| (v.max(0.) as usize).min(n);
     let (x0, y0, x1, y1) = (lim(g[0].min(g[2]) - m, w), lim(g[1].min(g[3]) - m, h), lim(g[0].max(g[2]) + m, w), lim(g[1].max(g[3]) + m, h));
-    // height of a dried coat of wax
-    let coat = |s: &Sim, i: usize| s.d0[i].w() / 1.5 * wax(s.base[i]);
-    // what stays of film, last dried coat, relief and color of the older ground
+    // height of dried wax
+    let coats = |s: &Sim, i: usize| { let k = wax(s.base[i]) / 1.5; [s.d0[i].w() * k, s.c0[i].w() * k] };
+    // how much of film, last coat and the one below lies here; each shields what is under it, here and nearby
+    let mass = |s: &Sim, i: usize| [s.p0[i].w().min(4. * s.a[i].x()), s.d0[i].w(), s.c0[i].w()].map(|m| smooth(0.03, 0.3, m));
+    // what stays of film, last coat, the one below and the ground
     let stay = |s: &Sim, i: usize, side: f32, run: f32| -> [f32; 4] {
         let hs = s.sheet[i];
         if taped(hs) { return [1.; 4]; }
         let (x, y) = ((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
-        let (f, m, dry, old, low, sd) = (s.a[i].x(), s.p0[i].w(), s.d0[i].w(), coat(s, i), 1. - hs.x(), p.seed);
+        let (f, old, low, sd) = (s.a[i].x(), coats(s, i), 1. - hs.x(), p.seed);
         let nick = smooth(0.66, 0.8, noise(side * (11. / r).min(0.5) + sd, run * 0.008));
         let skip = smooth(0.54, 0.74, 0.65 * noise(x / 5.5 + sd, y / 5.5 + sd) + 0.35 * noise(x / 2.1 - sd, y / 2.1 - sd));
         let crumb = smooth(0.78, 0.85, noise(x / 2.4 + sd * 3., y / 2.4 + sd * 3.));
@@ -609,9 +611,12 @@ pub extern "C" fn scrape(br: f32, bg: f32, bb: f32) {
         let gap = (if waxen { 0.05 + 0.3 * low } else { 0.025 + 0.07 * low }) * (1.5 - press) + rough * if waxen { 0.6 } else { 0.2 } + crumb * 0.3;
         let give = (0.05 + 0.2 * press) * (1. - 0.6 * low) * (1. - 0.7 * rough);
         let film = if f > gap { gap / f } else { let dust = 0.08 + 0.5 * rough; dust + (1. - give - dust) * smooth(0.004, 0.02, f) }; // loose dust goes along
-        let (free, edge) = (1. - smooth(0.02, 0.2, if waxen { f } else { m * 0.3 }), gap * 1.3 + 0.08);
-        let deep = 1. - free * (1. - smooth(0.05, 0.6, dry)) * 0.1 * give;
-        [film, 1. - free * if old > edge { (1. - edge / old) * (0.2 + 0.5 * press) } else { give * 0.6 }, deep, deep]
+        let edge = gap * 1.3 + 0.08;
+        let (cx, cy) = (i % w, i / w);
+        let (own, near) = (mass(s, i), [mass(s, cy * w + (cx + 6).min(w - 1)), mass(s, cy * w + cx.saturating_sub(6)), mass(s, (cy + 6).min(h - 1) * w + cx), mass(s, cy.saturating_sub(6) * w + cx)]);
+        let open: [f32; 3] = core::array::from_fn(|k| (1. - own[k]) * (1. - 0.86 * 0.25 * near.iter().map(|n| n[k]).sum::<f32>()));
+        let cut = old.map(|o| if o > edge { (1. - edge / o) * (0.2 + 0.5 * press) } else { give * 1.2 });
+        [film, 1. - open[0] * cut[0], 1. - open[0] * open[1] * cut[1], 1. - open[0] * open[1] * open[2] * 0.25 * give]
     };
     let place = |x: usize, y: usize| { let (qx, qy) = (x as f32 + 0.5 - g[0], y as f32 + 0.5 - g[1]); (qx * ux + qy * uy, qy * ux - qx * uy) };
     // the ridge first: it takes from cells behind the edge, which change only afterwards
@@ -630,10 +635,10 @@ pub extern "C" fn scrape(br: f32, bg: f32, bb: f32) {
             if cx < 0. || cy < 0. || cx >= w as f32 || cy >= h as f32 { continue; }
             let c = cy as usize * w + cx as usize;
             let k = stay(s, c, side, q[1] + a);
-            let (kf, kd) = ((1. - k[0]) * share, (1. - k[1]) * share);
+            let (kf, kd, kc) = ((1. - k[0]) * share, (1. - k[1]) * share, (1. - k[2]) * share);
             ga = ga + s.a[c] * kf;
-            if waxen { ga = ga + F4::new(coat(s, c) * kd, 0., 0., 0.); }
-            g0 = g0 + s.p0[c] * kf + s.d0[c] * kd; g1 = g1 + s.p1[c] * kf + s.d1[c] * kd;
+            if waxen { let o = coats(s, c); ga = ga + F4::new(o[0] * kd + o[1] * kc, 0., 0., 0.); }
+            g0 = g0 + s.p0[c] * kf + s.d0[c] * kd + s.c0[c] * kc; g1 = g1 + s.p1[c] * kf + s.d1[c] * kd + s.c1[c] * kc;
         }
         s.a[i] = s.a[i] + F4::new(ga.x(), 0., ga.z(), ga.w());
         s.p0[i] = s.p0[i] + g0; s.p1[i] = s.p1[i] + g1;
@@ -646,12 +651,13 @@ pub extern "C" fn scrape(br: f32, bg: f32, bb: f32) {
         let i = y * w + x;
         if side.abs() >= r || t <= -(0.15 * side.abs()).min(6.) || t > len || taped(s.sheet[i]) { continue; }
         let k = stay(s, i, side, q[1] + t);
-        let off = 0.6 * coat(s, i) * (1. - k[1]);
+        let o = coats(s, i);
+        let off = 0.6 * (o[0] * (1. - k[1]) + o[1] * (1. - k[2]));
         let a = s.a[i];
         s.a[i] = F4::new(a.x() * k[0], a.y(), a.z() * k[0], a.w() * k[0]);
-        s.p0[i] = s.p0[i] * k[0]; s.p1[i] = s.p1[i] * k[0]; s.d0[i] = s.d0[i] * k[1]; s.d1[i] = s.d1[i] * k[1];
+        s.p0[i] = s.p0[i] * k[0]; s.p1[i] = s.p1[i] * k[0]; s.d0[i] = s.d0[i] * k[1]; s.d1[i] = s.d1[i] * k[1]; s.c0[i] = s.c0[i] * k[2]; s.c1[i] = s.c1[i] * k[2];
         let b = s.base[i];
-        s.base[i] = with_w(bare.mix(b, k[3]), (b.w().abs() * k[2] - off).max(0.).copysign(b.w()));
+        s.base[i] = with_w(bare.mix(b, k[3]), (b.w().abs() * k[3] - off).max(0.).copysign(b.w()));
         bed_at(s, i);
         s.dirty[y] = join(s.dirty[y], (x as i32, x as i32 + 1));
     } }
@@ -671,13 +677,15 @@ fn with_w(v: F4, w: f32) -> F4 { F4::new(v.x(), v.y(), v.z(), w) }
 #[inline(always)]
 fn optics(s: &Sim, i: usize) -> (F4, F4) {
     let a = s.a[i];
-    if s.p0[i].is_zero() && s.d0[i].is_zero() { return (with_w(F4::ZERO, a.x()), with_w(F4::all(1.), a.y())); }
-    // wax lies on the last coat, wet paint mixes with it
-    let (r, t) = if par().medium == 3. && !s.p0[i].is_zero() && !s.d0[i].is_zero() {
-        let ((r1, t1), (r2, t2)) = (km(s.p0[i], s.p1[i]), km(s.d0[i], s.d1[i]));
+    if s.p0[i].is_zero() && s.d0[i].is_zero() && s.c0[i].is_zero() { return (with_w(F4::ZERO, a.x()), with_w(F4::all(1.), a.y())); }
+    let over = |(r1, t1): (F4, F4), k: F4, c: F4| if k.is_zero() && c.is_zero() { (r1, t1) } else {
+        let (r2, t2) = km(k, c);
         let m = F4::all(1.) / (F4::all(1.) - r1 * r2);
         (r1 + t1 * t1 * r2 * m, t1 * t2 * m)
-    } else { km(s.p0[i] + s.d0[i], s.p1[i] + s.d1[i]) };
+    };
+    // wax lies on the last coat, wet paint mixes with it
+    let top = if par().medium == 3. && !s.p0[i].is_zero() { over(km(s.p0[i], s.p1[i]), s.d0[i], s.d1[i]) } else { km(s.p0[i] + s.d0[i], s.p1[i] + s.d1[i]) };
+    let (r, t) = over(top, s.c0[i], s.c1[i]);
     if (with_w(r + t, a.x())).bad() { return (F4::ZERO, with_w(F4::all(1.), 0.)); }
     (with_w(r, a.x()), with_w(t, a.y()))
 }
@@ -695,43 +703,30 @@ fn optics_at(s: &mut Sim, i: usize) {
     let (w, b) = (s.r[i].w(), s.base[i].w().abs());
     s.top[i] = if w == 0. || b == 0. { w + b } else { w + b * level(w) };
 }
-/// The ground that is left once this cell has dried.
-#[inline(always)]
-fn dried(s: &Sim, i: usize) -> F4 {
-    let b = s.base[i];
-    if s.p0[i].is_zero() && s.d0[i].is_zero() && s.a[i].is_zero() { return b; }
-    let (r, t) = optics(s, i);
-    with_w(r + t * t * b / (F4::all(1.) - b * r), if par().medium == 3. && r.w() > 0.01 { -b.w().abs() - r.w() * 0.6 } else { b.w() })
-}
-/// Dry everything in place: the film becomes the last coat, which is still pigment. A coat of wax presses the one before it into the ground.
+/// Dry everything in place: the film becomes the last coat, which is still pigment. A coat of wax
+/// pushes the last one down, and the one below that into the ground. Where the last coat is gone, the one below takes its place.
 #[no_mangle]
 pub extern "C" fn bake() {
     let s = sim();
     let waxen = par().medium == 3.;
     for i in 0..s.w * s.h {
-        let p = s.p0[i];
+        let (p, had) = (s.p0[i], s.d0[i].w() >= 1e-3);
         if waxen && p.w() >= 1e-3 {
-            let (b, lift) = (s.base[i], s.a[i].x());
-            let (r, t) = if s.d0[i].is_zero() { (F4::ZERO, F4::all(1.)) } else { km(s.d0[i], s.d1[i]) };
-            s.base[i] = with_w(r + t * t * b / (F4::all(1.) - b * r), if lift > 0.01 { -b.w().abs() - lift * 0.6 } else { b.w() });
+            if had {
+                let b = s.base[i];
+                if !s.c0[i].is_zero() { let (r, t) = km(s.c0[i], s.c1[i]); s.base[i] = with_w(r + t * t * b / (F4::all(1.) - b * r), b.w()); }
+                (s.c0[i], s.c1[i]) = (s.d0[i], s.d1[i]);
+            }
+            let lift = s.a[i].x();
+            if lift > 0.01 { s.base[i] = with_w(s.base[i], -s.base[i].w().abs() - lift * 0.6); }
             (s.d0[i], s.d1[i]) = (p, s.p1[i]);
-        } else { s.d0[i] = s.d0[i] + p; s.d1[i] = s.d1[i] + s.p1[i]; }
-        if (s.d0[i] + s.d1[i]).bad() { s.d0[i] = F4::ZERO; s.d1[i] = F4::ZERO; }
+        } else if had { s.d0[i] = s.d0[i] + p; s.d1[i] = s.d1[i] + s.p1[i]; }
+        else { s.d0[i] = s.c0[i] + p; s.d1[i] = s.c1[i] + s.p1[i]; s.c0[i] = F4::ZERO; s.c1[i] = F4::ZERO; }
+        for q in [(s.d0[i] + s.d1[i]).bad(), (s.c0[i] + s.c1[i]).bad()].iter().enumerate() { if *q.1 { if q.0 == 0 { s.d0[i] = F4::ZERO; s.d1[i] = F4::ZERO; } else { s.c0[i] = F4::ZERO; s.c1[i] = F4::ZERO; } } }
         if s.base[i].bad() { s.base[i] = with_w(F4::all(0.5), 0.); }
         for x in [&mut s.a, &mut s.p0, &mut s.p1] { x[i] = F4::ZERO; }
     }
     touch();
-}
-
-/// The same as a copy; the painting stays wet.
-#[no_mangle]
-pub extern "C" fn ground() -> *const F4 {
-    let s = sim();
-    let mut g = core::mem::take(&mut s.copy);
-    g.clear();
-    g.extend((0..s.w * s.h).map(|i| dried(s, i)));
-    s.copy = g;
-    s.copy.as_ptr()
 }
 
 /// Draws what changed and packs the pixel rows it touched into `top << 16 | bottom`.
