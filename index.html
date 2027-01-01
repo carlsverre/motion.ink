@@ -9,47 +9,53 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M8 1C5 6 3 8 3 11a5 4.6 0 0 0 10 0C13 8 11 6 8 1z' fill='%233048b0'/></svg>">
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-:root{--sheet:#f7f5ef;--ink:#2b2923;--line:#2b292326;color-scheme:light}
-:root[data-theme=dark]{--sheet:#1b1b1d;--ink:#e6e3da;--line:#e6e3da33;color-scheme:dark}
+:root{--sheet:#f7f5ef;--ink:#2b2923;--line:#2b292326;--faint:#2b292312;color-scheme:light}
+:root[data-theme=dark]{--sheet:#1b1b1d;--ink:#e6e3da;--line:#e6e3da33;--faint:#e6e3da1c;color-scheme:dark}
 html,body{margin:0;height:100%;overflow:hidden;background:var(--sheet);color:var(--ink);font:14px/1.5 ui-sans-serif,system-ui,sans-serif;overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #c{position:fixed;inset:0;touch-action:none;cursor:none}
-#c.menu{cursor:default}
 canvas{display:block;width:100%;height:100%}
 #ring{position:fixed;left:0;top:0;border:1px solid var(--ink);border-radius:50%;pointer-events:none;opacity:0}
-#cup{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;stroke:none;fill:none;overflow:hidden}
-#cup .glass{stroke:var(--ink);stroke-width:1.5;fill:none}
-/* a corner is a point; its controls sit on arcs around it */
-nav{position:fixed;width:0;height:0;opacity:0;visibility:hidden;transition:opacity .22s,visibility .22s}
-nav.open,nav:focus-within{opacity:1;visibility:visible}
-#colors{left:env(safe-area-inset-left);bottom:env(safe-area-inset-bottom)}
-#tools{right:env(safe-area-inset-right);bottom:env(safe-area-inset-bottom)}
-#utils{right:env(safe-area-inset-right);top:env(safe-area-inset-top)}
-nav>*{position:absolute;left:var(--x);top:var(--y);width:36px;height:36px;margin:-18px;padding:0;border:0;border-radius:50%;background:var(--sheet);color:var(--ink);box-shadow:0 0 0 1px var(--line);cursor:pointer;display:grid;place-items:center;touch-action:none;transition:transform .12s}
-nav>.hot{transform:scale(1.45);z-index:1;box-shadow:0 0 0 2px var(--ink)}
-nav>:hover{box-shadow:0 0 0 1px var(--ink)}
-nav>[aria-checked=true],nav>[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}
-nav>:focus-visible,#mix:focus-within{outline:2px solid var(--ink);outline-offset:4px}
-nav i{width:28px;height:28px;border-radius:50%}
-nav .dot{background:var(--ink)}
+#bar{position:fixed;left:0;top:0;display:flex;align-items:center;padding:4px;border-radius:99px;background:color-mix(in srgb,var(--sheet) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  box-shadow:0 0 0 1px var(--line),0 4px 18px #0000001a;opacity:0;transition:opacity .2s;z-index:2;
+  scroll-margin:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#bar.ready{opacity:1}
+#bar.ready.away{opacity:.3;pointer-events:none}
+#bar button,#tilt,#mix{position:relative;width:36px;height:36px;margin:0;padding:0;border:0;border-radius:50%;background:none;color:inherit;font:inherit;cursor:pointer;display:grid;place-items:center;flex:none;touch-action:manipulation}
+@media(hover:hover){#bar button:hover,#tilt:hover,#mix:hover{background:var(--faint)}}
+#bar>[aria-pressed=true],#bar>[aria-expanded=true]{background:var(--faint);box-shadow:inset 0 0 0 1.5px var(--ink)}
+#bar :focus-visible,#mix:focus-within{outline:2px solid var(--ink);outline-offset:1px}
+#grip{width:22px;height:36px;display:grid;align-content:center;justify-content:center;gap:3px;cursor:grab;touch-action:none;border-radius:99px;flex:none}
+#grip i{width:10px;height:1.5px;background:currentColor;opacity:.45}
+.haul #grip{cursor:grabbing}
+.dot{border-radius:50%;background:currentColor}
+.swatch{width:22px;height:22px;border-radius:50%;box-shadow:0 0 0 1px var(--line);display:grid;place-items:center}
 svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.panel{position:absolute;top:calc(100% + 8px);display:none;padding:8px;border-radius:18px;background:var(--sheet);box-shadow:0 0 0 1px var(--line),0 6px 24px #00000024;max-height:var(--room);overflow:auto}
+.low .panel{top:auto;bottom:calc(100% + 8px)}
+.panel.open{display:grid}
+#colors{grid-template-columns:repeat(6,36px);gap:2px}
+.chip i{width:26px;height:26px;border-radius:50%;box-shadow:0 0 0 1px var(--line)}
+#bar .chip[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--ink)}
+#mix{overflow:hidden}
 #mix input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
-#tilt{touch-action:none;cursor:grab}
-#tilt.off{color:color-mix(in srgb,var(--ink) 35%,transparent)}
+#sizes{padding:12px 16px}
+#sizes input{width:190px;height:24px;margin:0;accent-color:var(--ink);touch-action:none}
+#bar [role=menuitem]{width:auto;min-width:210px;border-radius:12px;padding:0 12px 0 8px;grid-template-columns:20px 1fr auto;gap:12px;justify-items:start;white-space:nowrap}
+#tilt{touch-action:none}
+#tilt b{width:9px;height:9px;border-radius:50%;background:currentColor}
+#tilt::before{content:'';position:absolute;inset:7px;border-radius:50%;box-shadow:inset 0 0 0 1.2px currentColor;opacity:.4}
+#tilt.off{color:color-mix(in srgb,var(--ink) 40%,transparent)}
 #tilt.off::after{content:'';position:absolute;width:26px;height:1.5px;background:currentColor;transform:rotate(-45deg)}
-#tilt.sensor{box-shadow:0 0 0 2px var(--ink)}
-#label{position:fixed;transform:translateY(-50%);opacity:0;transition:opacity .15s;pointer-events:none;white-space:nowrap;font-size:13px;background:var(--sheet);padding:2px 9px;border-radius:99px}
-#label kbd{font:inherit;opacity:.5;margin-left:.6em}
-#tilt b{width:10px;height:10px;border-radius:50%;background:currentColor}
+#label{position:fixed;left:0;top:0;z-index:3;opacity:0;transition:opacity .15s;pointer-events:none;white-space:nowrap;font-size:13px;line-height:22px;background:var(--sheet);box-shadow:0 0 0 1px var(--line);padding:2px 10px;border-radius:99px}
+kbd{font:inherit;opacity:.5;margin-left:.6em}
 #fail{position:fixed;inset:0;display:none;place-items:center;padding:24px;text-align:center}
-@media(prefers-reduced-motion:reduce){nav{transition:none}}
+@media(max-width:366px){#bar{zoom:.86}}
+@media(prefers-reduced-motion:reduce){#bar,#label{transition:none}}
 </style>
-<div id="c" role="img" aria-label="Painting surface. Press Tab for colors, tools and utilities."></div>
+<div id="c" role="img" aria-label="Painting surface. The toolbar has tools, colors and export."></div>
 <div id="ring"></div>
 <div id="label" aria-hidden="true"></div>
-<svg id="cup" aria-hidden="true"></svg>
-<nav id="colors" aria-label="Colors"></nav>
-<nav id="tools" aria-label="Tools"></nav>
-<nav id="utils" aria-label="Utilities"></nav>
+<div id="bar" role="toolbar" aria-label="Painting tools"></div>
 <div id="fail" role="alert"></div>
 <script type="module" src="main.js"></script>
 </html>
