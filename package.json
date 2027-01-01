@@ -1,1 +1,21 @@
-{"type":"module","private":true}
+{
+  "name": "motion.ink",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node test/tape.mjs && node test/keep.mjs && node test/fuzz.mjs 10",
+    "wasm": "./soft/build.sh",
+    "deploy": "vite build && wrangler deploy"
+  },
+  "devDependencies": {
+    "vite": "^8.4.6",
+    "wrangler": "^4.177.0"
+  }
+}

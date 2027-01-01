@@ -1,11 +1,11 @@
 // Runs a scene on the software renderer in Node: node test/bench.mjs scene.js out.ppm [w h cells theme]
 import { readFileSync, writeFileSync } from 'node:fs';
-import { CpuSheet, loadSoft } from '../cpu.js';
-import { MEDIA, pigment } from '../sim.js';
+import { CpuSheet, loadSoft } from '../src/cpu.js';
+import { MEDIA, pigment } from '../src/sim.js';
 const [,,scene,out,W=640,H=420,cells=200000,theme='light']=process.argv;
 globalThis.ImageData=class{ constructor(d,w,h){ Object.assign(this,{data:d,width:w,height:h}); } };
 let last; const canvas={getContext:()=>({putImageData:i=>{last=i}})};
-const sim=new CpuSheet(canvas,await loadSoft(readFileSync(new URL('../soft.wasm',import.meta.url))));
+const sim=new CpuSheet(canvas,await loadSoft(readFileSync(new URL('../src/soft.wasm',import.meta.url))));
 sim.setTheme(theme); sim.resize(+W,+H,1,+cells);
 let ticks=0, ms=0; const T=(n=1)=>{ const t=performance.now(); for(let i=0;i<n;i++){ sim.step(); ticks++; } ms+=performance.now()-t; };
 await new (Object.getPrototypeOf(async()=>{}).constructor)('sim','T','MEDIA','pigment',readFileSync(scene,'utf8'))(sim,T,MEDIA,pigment);

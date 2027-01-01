@@ -51,7 +51,7 @@ const currentInk=()=>state.clear?null:paint(state.color);
 let sim, renderer, switching=false;
 async function make(kind){
   const canvas=document.createElement('canvas'); let s;
-  if(kind==='software') s=new CpuSheet(canvas, await loadSoft(await (await fetch(new URL('soft.wasm',import.meta.url))).arrayBuffer()));
+  if(kind==='software') s=new CpuSheet(canvas, await loadSoft(await (await fetch(new URL('./soft.wasm',import.meta.url))).arrayBuffer()));
   else { s=new GpuSheet(canvas); canvas.addEventListener('webglcontextlost',e=>{ e.preventDefault(); if(sim===s) rebuild('the graphics context was lost'); }); }
   size(s,kind); return s;
 }

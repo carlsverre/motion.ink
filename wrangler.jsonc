@@ -1,0 +1,7 @@
+// A static site: Cloudflare serves what `npm run build` leaves in dist, no worker code.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "motion-ink",
+  "compatibility_date": "2025-09-01",
+  "assets": { "directory": "./dist" }
+}

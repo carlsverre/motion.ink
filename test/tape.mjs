@@ -1,9 +1,9 @@
 // Nothing under masking tape may change, whatever happens around and over it: node test/tape.mjs
 import { readFileSync } from 'node:fs';
-import { CpuSheet, loadSoft } from '../cpu.js';
-import { MEDIA, pigment } from '../sim.js';
+import { CpuSheet, loadSoft } from '../src/cpu.js';
+import { MEDIA, pigment } from '../src/sim.js';
 globalThis.ImageData=class{ constructor(d,w,h){ Object.assign(this,{data:d,width:w,height:h}); } };
-const sim=new CpuSheet({getContext:()=>({putImageData(){}})},await loadSoft(readFileSync(new URL('../soft.wasm',import.meta.url)))); sim.resize(300,200,1,60000);
+const sim=new CpuSheet({getContext:()=>({putImageData(){}})},await loadSoft(readFileSync(new URL('../src/soft.wasm',import.meta.url)))); sim.resize(300,200,1,60000);
 const {w,h}=sim, inks=['#2b55c4','#d93030','#f7cf2e'].map(c=>pigment(c,.06,.35)), R=Math.random;
 const stroke=(ink,o={})=>{ let x=R()*w, y=R()*h, run=0; const r=3+R()*40; for(let i=0;i<25;i++){ const nx=x+(R()-.5)*30, ny=y+(R()-.5)*30; sim.stamp([{x0:x,y0:y,x1:nx,y1:ny,r,dwell:o.knife?run:sim.m.dwell,weight:o.knife?.8:0,dry:0}],ink,o); run+=Math.hypot(nx-x,ny-y); x=nx; y=ny; sim.step(); } };
 sim.suit('watercolor'); sim.begin('watercolor'); for(const i of inks) stroke(i);

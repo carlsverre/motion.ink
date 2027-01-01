@@ -1,8 +1,8 @@
 // Random use of the software renderer, looking for traps, bad values and growing memory: node test/fuzz.mjs [seconds] [seed]
 import { readFileSync } from 'node:fs';
-import { CpuSheet, loadSoft } from '../cpu.js';
-import { MEDIA, pigment } from '../sim.js';
-const [,,seconds=30,seed=1]=process.argv, bytes=readFileSync(new URL('../soft.wasm',import.meta.url));
+import { CpuSheet, loadSoft } from '../src/cpu.js';
+import { MEDIA, pigment } from '../src/sim.js';
+const [,,seconds=30,seed=1]=process.argv, bytes=readFileSync(new URL('../src/soft.wasm',import.meta.url));
 globalThis.ImageData=class{ constructor(d,w,h){ if(!w||!h||d.length!==w*h*4) throw Error(`image of ${d.length} for ${w}x${h}`); } };
 let r=(+seed*48271)%2147483647||1; const R=(a=1,b=0)=>(r=r*16807%2147483647,b+(a-b)*r/2147483647), one=a=>a[R(a.length)|0];
 Math.random=()=>R();
