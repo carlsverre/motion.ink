@@ -29,11 +29,10 @@ const fail=m=>{ $('#fail').style.display='grid'; $('#fail').textContent=m; bar.r
 const memory={ get:k=>{ try{ return localStorage['pigment-'+k] }catch{} }, set(k,v){ try{ localStorage['pigment-'+k]=v }catch{} } };
 const recallJSON=(k,or)=>{ try{ return JSON.parse(memory.get(k))??or; }catch{ return or; } };
 
-const state={theme:'light',medium:'watercolor',air:false,clear:false,color:memory.get('color')??'#2b55c4',size:{watercolor:.4,ink:.35,wax:.4,air:.4}};
+const state={theme:'light',medium:'watercolor',air:false,clear:false,color:memory.get('color')??'#2b55c4',size:+(memory.get('size')??.45)};
 let mine=recallJSON('colors',[]);               // colors the person added to the palette
 const strokes=new Map(); let waxInk=null, at=null;
 let dirty=true, idle=0; const wake=()=>{dirty=true;idle=0};
-const sizeKey=()=>state.air?'air':state.medium;
 
 // A color becomes paint. Transparent paint vanishes on a dark sheet, so there every color gets body; pale ones get some on white too.
 const inks={}, light=hex=>[1,3,5].reduce((a,i,j)=>a+(parseInt(hex.substr(i,2),16)/255)**2.2*[.21,.72,.07][j],0);
@@ -113,11 +112,11 @@ function toggle(name){ panel=panel===name?null:name; for(const k in panels){ pan
 const shut=()=>{ if(panel) toggle(panel); };
 
 const slider=el('input',{type:'range',min:0,max:1,step:.01,'aria-label':'Size'}); panels.size.append(slider);
-slider.oninput=()=>{ state.size[sizeKey()]=+slider.value; tools(); const r=radius(); ring.style.cssText=`opacity:.5;width:${2*r}px;height:${2*r}px;transform:translate(${innerWidth/2-r}px,${innerHeight/2-r}px)`; };
+slider.oninput=()=>{ setSize(+slider.value); circle(innerWidth/2,innerHeight/2,.5); };
 slider.onchange=()=>{ ring.style.opacity=0; };
 function tools(){
   TOOLS.forEach(([id],i)=>toolButtons[i].setAttribute('aria-pressed',id==='air'?state.air:!state.air&&id===state.medium));
-  const v=state.size[sizeKey()], d=5+v*15, sw=opener.color.firstChild; opener.size.firstChild.style.cssText=`width:${d}px;height:${d}px`; slider.value=v;
+  const v=state.size, d=3+v*18, sw=opener.color.firstChild; opener.size.firstChild.style.cssText=`width:${d}px;height:${d}px`; slider.value=v;
   sw.style.background=state.clear?'none':state.color; sw.innerHTML=state.clear?icon(CLEAR[state.medium][0]):'';
 }
 function choose(hex){ state.color=hex; state.clear=state.air=false; memory.set('color',hex); colors(); tools(); }
@@ -199,7 +198,10 @@ pad.onclick=async()=>{ const d=drag?.moved; drag=null; if(!d) await toggleGravit
 pad.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); toggleGravity(); } };
 
 // Painting
-const radius=()=>{ const s=state.size[sizeKey()]; return state.air?26+s*70:state.medium==='watercolor'?2+s*s*90+s*12:state.medium==='wax'?(state.clear?2+s*s*26:7+s*s*70+s*22):4+s*24; }; // css px
+// One size for every tool: css px, from a hairline to a brush half as wide as the sheet's shorter side, even steps to the eye.
+const radius=()=>.6*(Math.min(innerWidth,innerHeight)/4/.6)**state.size;
+const setSize=v=>{ state.size=Math.min(1,Math.max(0,v)); memory.set('size',state.size); tools(); };
+const circle=(x,y,o)=>{ const r=Math.max(2.5,radius()); ring.style.cssText=`opacity:${o};width:${2*r}px;height:${2*r}px;transform:translate(${x-r}px,${y-r}px)`; };
 const drop=()=>{ strokes.clear(); bar.classList.remove('away'); };
 stage.addEventListener('pointerdown',e=>{ if(e.button>0||switching) return;
   shut(); addMixed(); document.activeElement?.blur(); const x=e.clientX, y=e.clientY;
@@ -216,10 +218,10 @@ for(const t of ['pointerup','pointercancel','lostpointercapture']) stage.addEven
 addEventListener('blur',()=>{ for(const s of strokes.values()) s.done=true; bar.classList.remove('away'); });
 addEventListener('contextmenu',e=>e.preventDefault());
 stage.addEventListener('touchstart',e=>e.preventDefault(),{passive:false}); // iOS: no selection or magnifier while holding; pointer events still come
-function aim(e=at){ at=e; const r=radius();
-  ring.style.cssText=!e||e.pointerType==='touch'?'opacity:0':`opacity:${strokes.size?.18:.4};width:${2*r}px;height:${2*r}px;transform:translate(${e.clientX-r}px,${e.clientY-r}px)`; }
+function aim(e=at){ at=e; if(!e||e.pointerType==='touch') ring.style.opacity=0; else circle(e.clientX,e.clientY,strokes.size?.18:.4); }
 stage.addEventListener('pointerleave',()=>aim(null));
 
+const FINE=.95;                                 // the narrowest stroke the grid can carry, in cells
 function brush(){                               // turn what the pointers did since the last tick into capsules
   const k=sim.scale, m=state.medium, solvent=state.clear;
   for(const [id,s] of strokes){
@@ -227,12 +229,12 @@ function brush(){                               // turn what the pointers did si
     if(m==='wax'&&!state.air){ knife(s); if(s.done) strokes.delete(id); continue; }
     let pts=s.pts.splice(0); if(!pts.length) pts=[[s.x,s.y,s.p]];
     if(pts.length>16) pts=pts.filter((_,i)=>i%Math.ceil(pts.length/16)===0||i===pts.length-1);
-    const base=radius(), segs=[]; let total=0;
+    const base=radius(), segs=[]; let total=0, thin=1;
     if(s.wait>0&&!s.done&&!state.air){ const p=pts.at(-1); if(Math.hypot(p[0]-s.x,p[1]-s.y)<1){ s.wait--; continue; } } // see where the stroke is heading
     for(const [x,y,p] of pts){ const d=Math.hypot(x-s.x,y-s.y); total+=d;
-      s.run+=d; s.p+=(p-s.p)*.5; const r=base*(m==='watercolor'&&!state.air&&s.pen?.35+1.3*s.p:1);
+      s.run+=d; s.p+=(p-s.p)*.5; const r=base*(m==='watercolor'&&!state.air&&s.pen?.25+.75*Math.min(1,s.p*1.4):1);
       if(d>.5) s.dir=[(x-s.x)/d,(y-s.y)/d]; const [ux,uy]=d>.5?[0,0]:s.dir??[1,0];
-      segs.push({x0:(s.x-ux*.02)*k,y0:(s.y-uy*.02)*k,x1:x*k,y1:y*k,r:r*k,len:d*k}); s.x=x; s.y=y; }
+      segs.push({x0:(s.x-ux*.02)*k,y0:(s.y-uy*.02)*k,x1:x*k,y1:y*k,r:Math.max(FINE,r*k)}); thin=Math.min(1,r*k/FINE); s.x=x; s.y=y; }
     s.speed+=(total-s.speed)*.4;
     const used=1-Math.exp(-s.run/(base*70+300));      // how much of the brush load is gone
     for(const g of segs){
@@ -242,19 +244,19 @@ function brush(){                               // turn what the pointers did si
     }
     if(s.wait>=0) segs[0].weight|=1; if(s.done) segs.at(-1).weight|=2;
     s.wait=-1; s.lifted=s.done;
-    sim.stamp(segs,currentInk(),{air:state.air,water:m==='watercolor'?1-.6*used:1});
+    sim.stamp(segs,currentInk(),{air:state.air,water:(m==='watercolor'?1-.6*used:1)*(.3+.7*thin)});
   }
 }
 
 // Cold wax: the knife lays paste in the direction it moves; pressing harder lays it thinner. Its load runs out along the way.
 function knife(s){
   const k=sim.scale, base=radius(), segs=[]; s.seed??=Math.random()*99;
-  for(const [x,y,p] of s.pts.splice(0)){ const d=Math.hypot(x-s.x,y-s.y); if(d<Math.max(2,base*.08)) continue; s.p+=(p-s.p)*.4;
-    segs.push({x0:s.x*k,y0:s.y*k,x1:x*k,y1:y*k,r:base*k,dwell:s.run*k,weight:s.pen?1.15-.75*s.p:.8,dry:Math.min(1.1,(s.run/(base*26+260))**2)}); s.run+=d; s.x=x; s.y=y; }
+  for(const [x,y,p] of s.pts.splice(0)){ const d=Math.hypot(x-s.x,y-s.y); if(d<Math.min(6,Math.max(1,base*.08))) continue; s.p+=(p-s.p)*.4;
+    segs.push({x0:s.x*k,y0:s.y*k,x1:x*k,y1:y*k,r:Math.max(FINE,base*k),dwell:s.run*k,weight:s.pen?1.15-.75*s.p:.8,dry:Math.min(1.1,(s.run/(base*26+260))**2)}); s.run+=d; s.x=x; s.y=y; }
   if(segs.length) sim.stamp(segs,currentInk(),{seed:s.seed});
 }
 
-const resize=d=>{ const k=sizeKey(); state.size[k]=Math.min(1,Math.max(0,state.size[k]+d)); tools(); aim(); };
+const resize=d=>{ setSize(state.size+d); aim(); };
 stage.addEventListener('wheel',e=>{ e.preventDefault(); resize(-Math.sign(e.deltaY)*.03); },{passive:false});
 addEventListener('keydown',e=>{
   const k=e.key.toLowerCase(), arrow={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]}[k];
