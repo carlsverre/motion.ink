@@ -291,7 +291,8 @@ function brush(){                               // turn what the pointers did si
 // Scraping: pressing harder takes more off.
 function knife(s,scrape){
   const k=sim.scale, base=radius(), segs=[]; s.seed??=Math.random()*99;
-  for(const [x,y,p] of s.pts.splice(0)){ const d=Math.hypot(x-s.x,y-s.y); if(d<Math.min(6,Math.max(1,base*.08))) continue; s.p+=(p-s.p)*.4;
+  const pts=s.pts.splice(0), far=pts.length?Math.hypot(pts.at(-1)[0]-s.x,pts.at(-1)[1]-s.y):0, least=Math.max(Math.min(6,Math.max(1,base*.08)),scrape?Math.max(2/k,far/3.5):0);
+  for(const [x,y,p] of pts){ const d=Math.hypot(x-s.x,y-s.y); if(d<least) continue; s.p+=(p-s.p)*.4;
     segs.push({x0:s.x*k,y0:s.y*k,x1:x*k,y1:y*k,r:Math.max(FINE,base*k),dwell:s.run*k,weight:scrape?+!s.run:s.pen?1.15-.75*s.p:.8,dry:scrape?(s.pen?Math.min(1,.05+1.1*s.p*s.p+.25*s.p):.5):Math.min(1.1,(s.run/(base*26+260))**2)}); s.run+=d; s.x=x; s.y=y; }
   if(segs.length&&!sim.blank) sim.stamp(segs,scrape?null:currentInk(),{seed:s.seed,scrape});
 }
