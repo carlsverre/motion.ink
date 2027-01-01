@@ -22,9 +22,9 @@ Colors made with `+` stay on the palette. The painting is kept in the browser an
 | --- | --- | --- | --- |
 | `1` ... `7` | watercolor, ink, clear alcohol, cold wax, scrape, air, tape | `d` | dry now |
 | `[` `]`, wheel; `,` `.` | size; flow | `n` | new sheet |
-| arrows, `0`, `g` | tilt the sheet, level it, gravity on or off | `s` | export PNG |
+| arrows, `0`, `g` | tilt the sheet, level it, gravity on or off | `s` | save an image |
 | `z` | last sheet back, after `n` | `l` | dark or light sheet |
-| `v` | export the time-lapse | `r` | hardware or software rendering |
+| | | `v` | save the time-lapse video |
 
 Gravity: drag the puck to tilt the sheet, click or tap it for off and on. On a phone or tablet, on means the paint follows how the
 device is held (needs https; iOS asks for permission).
@@ -42,7 +42,7 @@ Layers: fresh paint lies over the last dried coat, that over the one before it, 
 the top one first and only a little of what is below (`test/layers.js`, `test/keep.mjs`).
 
 Time-lapse: every sheet films itself, a frame per half second of moving paint (half as often after each 1200 frames), in the browser
-and never uploaded. The menu exports it as an MP4. It needs WebCodecs with H.264; without that the menu does not offer it.
+and never uploaded. Save video in the menu makes an MP4 of it. It needs WebCodecs with H.264; without that the menu does not offer it.
 
 ## How it works
 

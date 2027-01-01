@@ -19,7 +19,7 @@ const ICON={
   plus:'<path d="M12 6v12M6 12h12"/>', undo:'<path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3"/>', page:'<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>',
   sun:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>',
   moon:'<path d="M19 14.5A8 8 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>', save:'<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
-  film:'<path d="M4 6h16v12H4zM10.5 9.5v5l4-2.5z"/>', chip:'<path d="M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>', gpu:'<path d="M3 7h18v10H3zM7 17v3M11 17v3M3 4v3"/><circle cx="15" cy="12" r="2.5"/>',
+  film:'<path d="M4 6h16v12H4zM10.5 9.5v5l4-2.5z"/>',
   more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="2.6"/>',
   dry:'<path d="M7 4c-2 2.5 2 4 0 6.5M12 4c-2 2.5 2 4 0 6.5M17 4c-2 2.5 2 4 0 6.5M4 15h16M4 19h16"/>',
 };
@@ -64,18 +64,12 @@ function emulated(){ // a browser without a graphics chip runs WebGL on the CPU,
   return !gl||/swiftshader|llvmpipe|software|basic render/i.test(name);
 }
 async function start(){
-  let kind=query.get('renderer')??memory.get('renderer')??(emulated()?'software':'hardware');
+  let kind=query.get('renderer')??(emulated()?'software':'hardware');
   if(kind!=='software') try{ sim=await make(kind='hardware'); }catch(e){ console.warn('Hardware renderer unavailable:',e.message); kind='software'; }
   if(!sim) try{ sim=await make(kind='software'); }catch(e){ console.error(e); fail('Neither WebGL 2 nor WebAssembly SIMD works in this browser. A current version of Chrome, Edge, Firefox or Safari will do.'); throw e; }
   renderer=kind; stage.replaceChildren(sim.canvas,tape.canvas);
 }
 function mount(next,kind){ sim=next; renderer=kind; waxInk=null; stage.replaceChildren(sim.canvas,tape.canvas); masked(); }
-async function setRenderer(kind){
-  if(switching||kind===renderer) return; switching=true; drop();
-  try{ const next=await make(kind), old=sim; next.adopt(old); next.draw(); mount(next,kind); old.destroy(); memory.set('renderer',kind); }
-  catch(e){ console.warn('Could not switch renderer:',e.message); }
-  switching=false; more(); wake();
-}
 
 const oldTape=t=>recallJSON('tape-'+t,[]).filter(s=>s.length===5);
 // Masking tape lies above the painting, one set of strips per sheet.
@@ -153,8 +147,8 @@ function colors(){
 }
 function more(){
   const d=state.theme==='dark', item=(ic,text,key,fn)=>{ const b=button(icon(ic)+`<span>${text}</span>`,text,'',()=>{ shut(); fn(); },{role:'menuitem'}); if(!touch) b.append(el('kbd',{},key)); return b; };
-  panels.more.replaceChildren(item('dry','Dry now','d',dry),item('save','Export PNG','s',save),...films[state.theme].any?[item('film','Export time-lapse','v',saveFilm)]:[],item(d?'sun':'moon',d?'Light sheet':'Dark sheet','l',()=>setTheme(d?'light':'dark',true)),
-    ...tape.any?[item('peel','Remove all tape','t',peelAll)]:[],...penUsed?[item(fingersToo?'brush':'hand',fingersToo?'Paint with pen only':'Paint with fingers too','f',()=>{ fingersToo=!fingersToo; memory.set('fingers',+fingersToo); more(); })]:[],item('page','New sheet','n',clear),...previous?.theme===state.theme?[item('undo','Last sheet back','z',bringBack)]:[],item(renderer==='software'?'gpu':'chip',renderer==='software'?'Hardware rendering':'Software rendering','r',()=>setRenderer(other())));
+  panels.more.replaceChildren(item('dry','Dry now','d',dry),item('save','Save image','s',save),...films[state.theme].any?[item('film','Save video','v',saveFilm)]:[],item(d?'sun':'moon',d?'Light sheet':'Dark sheet','l',()=>setTheme(d?'light':'dark',true)),
+    ...tape.any?[item('peel','Remove all tape','t',peelAll)]:[],...penUsed?[item(fingersToo?'brush':'hand',fingersToo?'Paint with pen only':'Paint with fingers too','f',()=>{ fingersToo=!fingersToo; memory.set('fingers',+fingersToo); more(); })]:[],item('page','New sheet','n',clear),...previous?.theme===state.theme?[item('undo','Last sheet back','z',bringBack)]:[]);
 }
 
 function use(id){ if(strokes.size||switching) return; waxInk=null; state.tool=id; state.peel=false; state.clear=id==='alcohol'; if(MEDIUM[id]) sim.suit(state.medium=MEDIUM[id]); if(panel==='color') shut(); colors(); tools(); aim(); wake(); }
@@ -332,7 +326,7 @@ addEventListener('keydown',e=>{
   if(arrow){ e.preventDefault(); return byHand(Math.round((sim.tilt[0]+arrow[0]*.2)*10)/10,Math.round((sim.tilt[1]+arrow[1]*.2)*10)/10); }
   if(k==='escape'){ shut(); document.activeElement?.blur(); }
   if(TOOLS[k-1]) return use(TOOLS[k-1][0]);
-  ({d:dry,n:clear,z:bringBack,t:peelAll,s:save,v:saveFilm,r:()=>setRenderer(other()),l:()=>setTheme(state.theme==='dark'?'light':'dark',true),0:()=>setGravity('off'),g:toggleGravity,'[':()=>resize(-.05),']':()=>resize(.05),',':()=>setFlow(flow()-.1),'.':()=>setFlow(flow()+.1)})[k]?.();
+  ({d:dry,n:clear,z:bringBack,t:peelAll,s:save,v:saveFilm,l:()=>setTheme(state.theme==='dark'?'light':'dark',true),0:()=>setGravity('off'),g:toggleGravity,'[':()=>resize(-.05),']':()=>resize(.05),',':()=>setFlow(flow()-.1),'.':()=>setFlow(flow()+.1)})[k]?.();
 });
 
 // Loop: fixed 60 Hz ticks, fewer substeps when the graphics chip cannot keep up. The next frame is always asked for first:
@@ -364,5 +358,5 @@ prefers.addEventListener('change',e=>{ if(!memory.get('theme')) setTheme(e.match
 if(!manual) setInterval(autosave,500);
 addEventListener('pagehide',()=>{ saveNow(); films[state.theme].store(); }); document.addEventListener('visibilitychange',()=>{ if(document.hidden){ saveNow(); films[state.theme].rest(); } else wake(); });
 if(query.has('debug')) setInterval(()=>{ const e=sim.gl?.getError(); if(e) console.error('WebGL error',e); },1000);
-if(manual||query.has('debug')) window.pigment={get sim(){return sim},state,use,setTheme,setTilt,tick,strokes,setRenderer,rebuild,last,films};
+if(manual||query.has('debug')) window.pigment={get sim(){return sim},state,use,setTheme,setTilt,tick,strokes,rebuild,last,films};
 if(manual) sim.draw(); else requestAnimationFrame(frame);

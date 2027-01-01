@@ -22,7 +22,7 @@ const DO={
 poison(){ if(sim.blank) return; const A=sim.layer(0); for(let t=0;t<50;t++){ const i=R(sim.w*sim.h)|0; if(A[i*4]>.01){ sim.layer(R(5)|0)[i*4+(R(4)|0)]=one(odd); break; } } },   // in wet paint; must heal by itself, see below
   tape(){ if(R()<.5) return sim.setMask(null); const x=R(sim.w)|0, y=R(sim.h)|0; sim.setMask(Uint8Array.from({length:sim.w*sim.h},(_,i)=>+(Math.abs(i%sim.w-x)<9||Math.abs((i/sim.w|0)-y)<5))); },
   async keep(){ const live=[0,1,2,3,4,5,6,7].map(i=>sim.layer(i).slice()), g=await sim.ground(); if(g) for(const p of g.packs) for(const v of p.data) if((v&0x7c00)===0x7c00) throw Error('bad value in a copy'); if(g){ for(const i of [0,1,2,3,4,5,6,7]){ const l=sim.layer(i); live[i].forEach((v,j)=>{ if(!Object.is(v,l[j])) throw Error('copying changed the painting'); }); } kept=g; } },
-  back(){ if(kept) sim.restore(kept); }, async renderer(){ if(R()<.3){ const n=await fresh(); n.resize(...size(),1,6e4); n.adopt(sim); sim=n; } },
+  back(){ if(kept) sim.restore(kept); }, async renderer(){ if(R()<.3){ const n=await fresh(); n.resize(...size(),1,6e4); n.setTheme(sim.theme); const g=sim.groundNow(); if(g) n.restore(g); n.tilt=sim.tilt; sim=n; } },
 };
 const names=Object.keys(DO), often=['stroke','stroke','stroke','run','run','draw']; sim.resize(500,300,1,6e4); sim.draw();
 const until=Date.now()+seconds*1000; let n=0, most=0; const slow={};

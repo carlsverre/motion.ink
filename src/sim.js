@@ -95,12 +95,6 @@ export class Sheet {
     this.clear(); this.kind=g.kind===2?2:0; this.grid((g.w-.99)/g.scale,(g.h-.99)/g.scale); this.papers(); this.m=MEDIA[g.medium]??MEDIA.watercolor; const {w,h,scale}=this;
     this.writeLayers(layers.map((data,i)=>data&&(w===g.w&&h===g.h&&scale===g.scale?data:resample({data,w:g.w,h:g.h,scale:g.scale},w,h,scale,i===7?bare:[0,0,0,0])))); this.old=g.packs?!!g.old:true; this.blank=false;
   }
-  // Takes over both sheets of another renderer. The other one keeps what it has.
-  adopt(o){
-    const here=o.theme, away=Object.keys(o.sheets)[0], all=[[here,o.groundNow()]];
-    if(away){ o.setTheme(away); all.unshift([away,o.groundNow()]); o.setTheme(here); }
-    for(const [t,g] of all){ this.setTheme(t); if(g) this.restore(g); } this.tilt=o.tilt;
-  }
   // An empty sheet takes on the surface that suits the tool.
   suit(name){ const k=MEDIA[name].paper; if(this.blank&&k!==this.kind){ this.kind=k; this.papers(); } }
   // Everything dries in place and becomes the ground, which later water and alcohol dissolve again.
