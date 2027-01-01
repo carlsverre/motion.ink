@@ -188,7 +188,7 @@ void main(){
   float dryNow = 1.-smoothstep(.0,.045,a.x);
   float pit=1.; if(ground==1&&b.a!=0.) pit=clamp(1.+14.*(.25*(abs(F(B,-X).a)+abs(F(B,X).a)+abs(F(B,-Y).a)+abs(F(B,Y).a))-abs(b.a)),0.,4.);   // between crumbs of wax, or on one
   float dn = clamp(settle*k*pit*mix(1., .35+1.3*valley, gran) + dryNow*.22*k, 0., 1.);
-  float up = clamp((lift+scrub*rubbed(F(V,ivec2(0))))*k*a.x/(a.x+.08)*mix(1., .5+h.x, gran), 0., 1.)*(1.-dryNow);
+  float up = clamp((lift+scrub*rubbed(F(V,ivec2(0))))*k*a.x/(a.x+.08)*mix(1., .5+h.x, gran)*mix(1.,al*.6,WAX(b)), 0., 1.)*(1.-dryNow);
   vec4 m0=p0*dn-d0*up, m1=p1*dn-d1*up;
   p0-=m0; p1-=m1; d0+=m0; d1+=m1;
   // whatever reaches the rim runs off the sheet
@@ -340,7 +340,7 @@ vec4 stay(ivec2 c, float side, float run){
   float w=texelFetch(A,c,0).x, m=texelFetch(P0,c,0).w, dry=texelFetch(D0,c,0).w, old=coat(c), r=sr[0].x, press=sr[0].w, low=1.-h.x;
   float nick=smoothstep(.66,.8,vn(vec2(side*min(.5,11./r)+seed,run*.008))), skip=smoothstep(.54,.74,.65*vn(x/5.5+seed)+.35*vn(x/2.1-seed)), crumb=smoothstep(.78,.85,vn(x/2.4+seed*3.));
   float rough=clamp(.8*nick+skip*(1.3-press),0.,1.), gap=(medium==3?.05+.3*low:.025+.07*low)*(1.5-press)+rough*(medium==3?.6:.2)+crumb*.3, give=(.05+.2*press)*(1.-.6*low)*(1.-.7*rough);
-  float film=w>gap?gap/w:1.-give, free=1.-smoothstep(.02,.2,medium==3?w:m*.3), deep=free*(1.-smoothstep(.05,.6,dry)), edge=gap*1.3+.08;
+  float film=w>gap?gap/w:mix(.08+.5*rough,1.-give,smoothstep(.004,.02,w)), free=1.-smoothstep(.02,.2,medium==3?w:m*.3), deep=free*(1.-smoothstep(.05,.6,dry)), edge=gap*1.3+.08;
   return vec4(film, 1.-free*(old>edge?(1.-edge/old)*(.2+.5*press):give*.6), 1.-deep*.1*give, 1.-deep*.1*give);
 }
 void main(){
@@ -418,10 +418,18 @@ void km(vec3 K, vec3 S, out vec3 R, out vec3 T){
 }
 void main(){ q=ivec2(gl_FragCoord.xy); vec4 a=F(A,ivec2(0));
   vec3 k=F(P0,ivec2(0)).rgb, s=F(P1,ivec2(0)).rgb, dk=F(D0,ivec2(0)).rgb, ds=F(D1,ivec2(0)).rgb, R, T;
-  km(k+dk,s+ds,R,T); if(bad(vec4(R+T,a.x))){ R=vec3(0); T=vec3(1); a=vec4(0); }
-  if(bake==1){ vec4 b=F(B,ivec2(0)); oR=vec4(R+T*T*b.rgb/(1.-b.rgb*R), medium==3&&a.x>.01 ? -abs(b.a)-a.x*.6 : b.a); return; }
+  if(medium==3){ vec3 r,t,m; km(k,s,R,T); km(dk,ds,r,t); if(bake==2){ R=r; T=t; } else { m=1./(1.-R*r); R=R+T*T*r*m; T=T*t*m; } }   // wax lies on the last coat, wet paint mixes with it
+  else km(k+dk,s+ds,R,T);
+  if(bad(vec4(R+T,a.x))){ R=vec3(0); T=vec3(1); a=vec4(0); }
+  if(bake>0){ vec4 b=F(B,ivec2(0)); if(bake==2&&(medium!=3||F(P0,ivec2(0)).w<1e-3)){ oR=b; return; }   // 2: only what gets a new coat on top
+    oR=vec4(R+T*T*b.rgb/(1.-b.rgb*R), medium==3&&a.x>.01 ? -abs(b.a)-a.x*.6 : b.a); return; }
   oR=vec4(R,a.x); oT=vec4(T,a.y);
 }`;
+
+// Drying: the film becomes the last coat, which is still pigment. A coat of wax presses the one before it into the ground.
+export const COAT = HEAD + `
+uniform sampler2D P0, P1, D0, D1; uniform int medium; layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
+void main(){ q=ivec2(gl_FragCoord.xy); vec4 p=F(P0,ivec2(0)); float keep=medium==3&&p.w>=1e-3?0.:1.; o0=p+F(D0,ivec2(0))*keep; o1=F(P1,ivec2(0))+F(D1,ivec2(0))*keep; if(bad(o0+o1)) o0=o1=vec4(0); }`;
 
 export const SHOW = `#version 300 es
 precision highp float; precision highp sampler2D;

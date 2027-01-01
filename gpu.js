@@ -80,7 +80,7 @@ export class GpuSheet extends Sheet {
   drop(l){ this.free([l.f,l.d,l.b]); }
   fill(t,c){ const gl=this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER,t.f); gl.clearColor(...c); gl.clear(gl.COLOR_BUFFER_BIT); }
   wipe(rgb){ for(const t of [this.f,this.d,this.v].flat()) this.fill(t,[0,0,0,0]); for(const t of this.b) this.fill(t,[...rgb,0]); }
-  bakePass(){ this.pass('OPTICS',this.b[1],{...this.state,medium:this.m.id,bake:1}); this.b.reverse(); for(const x of [this.f,this.d,this.v].flat()) this.fill(x,[0,0,0,0]); }
+  bakePass(){ const s={...this.state,medium:this.m.id,bake:2}; this.pass('OPTICS',this.b[1],s); this.pass('COAT',this.d[1],s); this.b.reverse(); this.d.reverse(); for(const x of [this.f,this.v].flat()) this.fill(x,[0,0,0,0]); }
   // draws the painting as it would dry into a texture of its own and has it copied to `into`
   copyDried(into){ const {gl,w,h}=this, t=this.target(w,h,1);
     this.pass('OPTICS',t,{...this.state,medium:this.m.id,bake:1}); gl.readPixels(0,0,w,h,gl.RGBA,gl.FLOAT,into); this.free(t); }

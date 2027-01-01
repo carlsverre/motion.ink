@@ -378,7 +378,7 @@ fn react(s: &mut Sim, p: &Params) {
             let mix = |b: f32| 1. + (b - 1.) * gran;
             let dry_now = 1. - smooth(0., 0.045, ax);
             let dn = (m.settle * k * pit * mix(0.35 + 1.3 * valley) + dry_now * 0.22 * k).clamp(0., 1.);
-            let up = ((m.lift + m.scrub * rub) * k * ax / (ax + 0.08) * mix(0.5 + hs.x())).clamp(0., 1.) * (1. - dry_now);
+            let up = ((m.lift + m.scrub * rub) * k * ax / (ax + 0.08) * mix(0.5 + hs.x()) * (1. + (share * 0.6 - 1.) * wax(b))).clamp(0., 1.) * (1. - dry_now);
             let (m0, m1) = (p0 * dn - d0 * up, p1 * dn - d1 * up);
             p0 -= m0; p1 -= m1; d0 += m0; d1 += m1;
             if ax == 0. && p0.w() < 1e-5 { d0 += p0; d1 += p1; p0 = F4::ZERO; p1 = F4::ZERO; }
@@ -608,7 +608,7 @@ pub extern "C" fn scrape(br: f32, bg: f32, bb: f32) {
         let rough = (0.8 * nick + skip * (1.3 - press)).clamp(0., 1.);
         let gap = (if waxen { 0.05 + 0.3 * low } else { 0.025 + 0.07 * low }) * (1.5 - press) + rough * if waxen { 0.6 } else { 0.2 } + crumb * 0.3;
         let give = (0.05 + 0.2 * press) * (1. - 0.6 * low) * (1. - 0.7 * rough);
-        let film = if f > gap { gap / f } else { 1. - give };
+        let film = if f > gap { gap / f } else { let dust = 0.08 + 0.5 * rough; dust + (1. - give - dust) * smooth(0.004, 0.02, f) }; // loose dust goes along
         let (free, edge) = (1. - smooth(0.02, 0.2, if waxen { f } else { m * 0.3 }), gap * 1.3 + 0.08);
         let deep = 1. - free * (1. - smooth(0.05, 0.6, dry)) * 0.1 * give;
         [film, 1. - free * if old > edge { (1. - edge / old) * (0.2 + 0.5 * press) } else { give * 0.6 }, deep, deep]
@@ -672,7 +672,12 @@ fn with_w(v: F4, w: f32) -> F4 { F4::new(v.x(), v.y(), v.z(), w) }
 fn optics(s: &Sim, i: usize) -> (F4, F4) {
     let a = s.a[i];
     if s.p0[i].is_zero() && s.d0[i].is_zero() { return (with_w(F4::ZERO, a.x()), with_w(F4::all(1.), a.y())); }
-    let (r, t) = km(s.p0[i] + s.d0[i], s.p1[i] + s.d1[i]);
+    // wax lies on the last coat, wet paint mixes with it
+    let (r, t) = if par().medium == 3. && !s.p0[i].is_zero() && !s.d0[i].is_zero() {
+        let ((r1, t1), (r2, t2)) = (km(s.p0[i], s.p1[i]), km(s.d0[i], s.d1[i]));
+        let m = F4::all(1.) / (F4::all(1.) - r1 * r2);
+        (r1 + t1 * t1 * r2 * m, t1 * t2 * m)
+    } else { km(s.p0[i] + s.d0[i], s.p1[i] + s.d1[i]) };
     if (with_w(r + t, a.x())).bad() { return (F4::ZERO, with_w(F4::all(1.), 0.)); }
     (with_w(r, a.x()), with_w(t, a.y()))
 }
@@ -698,13 +703,22 @@ fn dried(s: &Sim, i: usize) -> F4 {
     let (r, t) = optics(s, i);
     with_w(r + t * t * b / (F4::all(1.) - b * r), if par().medium == 3. && r.w() > 0.01 { -b.w().abs() - r.w() * 0.6 } else { b.w() })
 }
-/// Dry everything in place: it becomes the ground for the next medium.
+/// Dry everything in place: the film becomes the last coat, which is still pigment. A coat of wax presses the one before it into the ground.
 #[no_mangle]
 pub extern "C" fn bake() {
     let s = sim();
+    let waxen = par().medium == 3.;
     for i in 0..s.w * s.h {
-        s.base[i] = dried(s, i);
-        for x in [&mut s.a, &mut s.p0, &mut s.p1, &mut s.d0, &mut s.d1] { x[i] = F4::ZERO; }
+        let p = s.p0[i];
+        if waxen && p.w() >= 1e-3 {
+            let (b, lift) = (s.base[i], s.a[i].x());
+            let (r, t) = if s.d0[i].is_zero() { (F4::ZERO, F4::all(1.)) } else { km(s.d0[i], s.d1[i]) };
+            s.base[i] = with_w(r + t * t * b / (F4::all(1.) - b * r), if lift > 0.01 { -b.w().abs() - lift * 0.6 } else { b.w() });
+            (s.d0[i], s.d1[i]) = (p, s.p1[i]);
+        } else { s.d0[i] = s.d0[i] + p; s.d1[i] = s.d1[i] + s.p1[i]; }
+        if (s.d0[i] + s.d1[i]).bad() { s.d0[i] = F4::ZERO; s.d1[i] = F4::ZERO; }
+        if s.base[i].bad() { s.base[i] = with_w(F4::all(0.5), 0.); }
+        for x in [&mut s.a, &mut s.p0, &mut s.p1] { x[i] = F4::ZERO; }
     }
     touch();
 }
