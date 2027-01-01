@@ -15,17 +15,17 @@ npm run deploy    # builds and uploads with wrangler; not needed when Cloudflare
 Cloudflare Workers Builds: build command `npm run build`, deploy command `npx wrangler deploy` (see `wrangler.jsonc`).
 The name of the Worker there has to be `motion-ink`, as in that file.
 
-One small toolbar: tools, size, color, gravity and the rest. There is no undo; scrape it off instead. Drag it by its grip, double click the grip to put it back.
+One small toolbar: tools, size, color, tilt and the rest. There is no undo; scrape it off instead. Drag it by its grip, double click the grip to put it back.
 Colors made with `+` stay on the palette. The painting is kept in the browser and comes back after a reload as it was, layer by layer and still wet.
 
 | Key | | Key | |
 | --- | --- | --- | --- |
 | `1` ... `7` | watercolor, ink, clear alcohol, cold wax, scrape, air, tape | `d` | dry now |
-| `[` `]`, wheel; `,` `.` | size; flow | `n` | new sheet |
-| arrows, `0`, `g` | tilt the sheet, level it, gravity on or off | `s` | save an image |
-| `z` | last sheet back, after `n` | `l` | dark or light sheet |
+| `[` `]`, wheel; `,` `.` | size; flow | `n` | new painting |
+| arrows, `0`, `g` | tilt the sheet, level it, tilt on or off | `s` | save or share an image |
+| `z` | last painting back, after `n` | `l` | dark or light paper |
 
-Gravity: drag the puck to tilt the sheet, click or tap it for off and on. On a phone or tablet, on means the paint follows how the
+Tilt: drag its button to tilt the sheet, click or tap it for off and on. On a phone or tablet, on means the paint follows how the
 device is held (needs https; iOS asks for permission).
 
 Cold wax goes on with a knife and stays put. A new color covers the last one. The scraper is a palette knife: it takes off

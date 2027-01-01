@@ -9,20 +9,22 @@ const query=new URLSearchParams(location.search), touch=matchMedia('(pointer:coa
 
 const ICON={
   brush:'<path d="M20 4 11 13M9 12l3 3c0 3-3 5-8 5 2-1.5 1.5-3 2-5 .4-1.8 1.5-3 3-3z"/>',
-  dropper:'<path d="m13 7 4 4M11.5 8.5 5 15l-1 5 5-1 6.5-6.5M14 6l2.5-2.5a2.5 2.5 0 0 1 4 4L18 10z"/>',
-  knife:'<path d="M20 3.5c.8 3.500-2.500 7.500-7 11L9.500 11C13 6.500 16.500 3 20 3.500zM11 13l-3 3M8.500 14.500l1.500 1.500-4 4.500a1.400 1.400 0 0 1-2-2z"/>', scrape:'<path d="M14 3l7 7-4 4-7-7zM12 9.500 3 18.500 5.500 21l9-9M13 21h8"/>',
-  hand:'<path d="M8 12V5.500a1.500 1.500 0 0 1 3 0V11V4a1.500 1.500 0 0 1 3 0v7V5.500a1.500 1.500 0 0 1 3 0V14c0 4-2 7-5.500 7S7 19 5.500 16.500L4 13.500a1.500 1.500 0 0 1 2.500-1.500L8 14z"/>',
-  tape:'<path d="M10 4a7 7 0 1 0 0 14h11v-3h-5.600A7 7 0 0 0 10 4z"/><circle cx="10" cy="11" r="2.800"/>', peel:'<path d="M4 17h9a4 4 0 0 0 0-8h-1M4 17v-5h7M15 5l3-2M17 8h4M16 12l3 2"/>',
+  bottle:'<path d="M9 3h6v4H9zM9.5 7v2C7 10 5.5 11.5 5.5 14v5a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-5c0-2.5-1.5-4-4-5V7M5.5 14.5h13"/>',
+  knife:'<path d="M20.5 3.5c1 4-2.5 9-7.5 10.5L10 11c1.5-5 6.5-8.5 10.5-7.5zM11.5 12.5 9 15M9.5 14.5l-5 5" /><path d="m8.5 15.5-4 4" stroke-width="3.6"/>', scrape:'<path d="M10 3.5a2 2 0 0 1 4 0V10h-4zM8.5 10h7l3 8h-13zM3 21h18"/>',
+  hand:'<path d="M9 13.5V6a1.6 1.6 0 0 1 3.2 0v5l4.8 1c1.3.3 2 1.3 1.8 2.6L18 19c-.2 1.2-1 2-2.2 2h-3.6c-1 0-1.8-.4-2.4-1.2L5.8 15a1.5 1.5 0 0 1 2.2-2zM6.5 7.5a4.2 4.2 0 1 1 8.2 0"/>',
+  tape:'<path d="M10 4a7 7 0 1 0 0 14h11v-3h-5.6A7 7 0 0 0 10 4z"/><circle cx="10" cy="11" r="2.8"/>', peel:'<path d="M9 4a6 6 0 1 0 0 12h11v-3h-6.2A6 6 0 0 0 9 4zM16.5 3.5l4 4M20.5 3.5l-4 4"/><circle cx="9" cy="10" r="2.3"/>',
   air:'<path d="M3 9h11a3 3 0 1 0-3-3M3 13h15a3 3 0 1 1-3 3M3 17h7"/>',
   drop:'<path d="M12 3.5c-3 5-5.5 7.5-5.5 11a5.5 5.5 0 0 0 11 0c0-3.5-2.5-6-5.5-11z"/>',
-  plus:'<path d="M12 6v12M6 12h12"/>', undo:'<path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3"/>', page:'<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>',
+  plus:'<path d="M12 6v12M6 12h12"/>', undo:'<path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3"/>', page:'<path d="M6 3h8l4 4v14H6zM14 3v4h4M12 11v6M9 14h6"/>',
   sun:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>',
   moon:'<path d="M19 14.5A8 8 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>', share:'<path d="M12 15V4M8 7.5 12 3.5l4 4M8 11H6v9h12v-9h-2"/>', save:'<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
+  size:'<path d="M4 5.5h16" stroke-width="1.2"/><path d="M4 11h16" stroke-width="2.6"/><path d="M4 17.8h16" stroke-width="4.6"/>',
+  tilt:'<path d="m10.2 5.6 8.2 8.2-4.6 4.6-8.2-8.2zM15 3.5A9 9 0 0 1 20.5 9M9 20.5A9 9 0 0 1 3.5 15M20.8 5.8 20.5 9l-3-.6M3.2 18.2 3.5 15l3 .6"/>',
   more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="2.6"/>',
-  dry:'<path d="M7 4c-2 2.5 2 4 0 6.5M12 4c-2 2.5 2 4 0 6.5M17 4c-2 2.5 2 4 0 6.5M4 15h16M4 19h16"/>',
+  dry:'<path d="M15 4.5H9a4.5 4.5 0 0 0 0 9h6l1-1.5V6zM8 13.4l1 6.1h3.5l-1-6M19 6.5h2.5M19 9h2.5M19 11.5h2.5"/><circle cx="9" cy="9" r="1.3"/>',
 };
 const icon=n=>`<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
-const TOOLS=[['watercolor','brush','Watercolor'],['ink','dropper','Alcohol ink'],['alcohol','drop','Clear alcohol, dissolves and pushes paint'],['wax','knife','Cold wax'],['scrape','scrape','Scrape'],['air','air','Blow air'],['tape','tape','Masking tape']];
+const TOOLS=[['watercolor','brush','Watercolor'],['ink','bottle','Alcohol ink'],['alcohol','drop','Clear alcohol'],['wax','knife','Cold wax'],['scrape','scrape','Scraper'],['air','air','Blow air'],['tape','tape','Masking tape']];
 const MEDIUM={watercolor:'watercolor',ink:'ink',alcohol:'ink',wax:'wax'};    // scraper and air work on whatever is there
 // What flow means for a tool, and how far it goes either way from the middle, as a factor
 const FLOWS={watercolor:['Water and pigment',3.5],ink:['Flow',4],alcohol:['Flow',4],wax:['Wax on the knife',6],scrape:['How much comes off',2.7]};
@@ -46,10 +48,9 @@ function paint(hex,m=state.medium){ const dark=state.theme==='dark', pale=.5*lig
   return inks[m+state.theme+hex]??=pigment(hex,m==='wax'?(dark?.8:.45):dark?(m==='ink'?.5:.62):(m==='ink'?.02:.06)+pale,m==='watercolor'?.35:0); }
 const currentInk=()=>state.clear?null:paint(state.color);
 
-// A page may not write to Photos by itself. On iPhone and iPad the share sheet offers Save Image while a download ends up in Files, so
-// there sharing is saving; on Android downloads show up among the photos. An iPad says it is a Mac, but Macs have no touch screen.
-const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||/Mac/.test(navigator.platform)&&navigator.maxTouchPoints>1;
-const shares=(()=>{ try{ return !!navigator.canShare?.({files:[new File(['x'],'pigment.jpg',{type:'image/jpeg'})]}); }catch{ return false; } })();
+// A page may not write to Photos by itself, but the share sheet of a phone or tablet can. Computers download the image instead.
+// An iPad says it is a Mac, but Macs have no touch screen.
+const shares=(()=>{ try{ return (touch||/Mac/.test(navigator.platform)&&navigator.maxTouchPoints>1)&&!!navigator.canShare?.({files:[new File(['x'],'pigment.jpg',{type:'image/jpeg'})]}); }catch{ return false; } })();
 
 // Renderers. Hardware is the default; software steps in when there is no usable graphics chip.
 let sim, renderer, switching=false;
@@ -113,11 +114,11 @@ async function rebuild(why){
 // The bar: a grip, the tools, size, color, tilt and the rest. Three of its buttons open a small panel.
 function button(html,name,key,fn,attrs={}){ const b=el('button',{type:'button','aria-label':name,...attrs},html); if(key) b.dataset.key=key; b.onclick=fn; return b; }
 const opens={'aria-haspopup':true,'aria-expanded':false};
-const grip=el('div',{id:'grip',tabindex:0,role:'button','aria-label':'Move the toolbar'},'<i></i><i></i><i></i>');
+const grip=el('div',{id:'grip',tabindex:0,role:'button','aria-label':'Move the toolbar'},'<i></i>'.repeat(6));
 const toolButtons=TOOLS.map(([id,ic,name],i)=>button(icon(ic),name,i+1,()=>{ use(id); flash(); }));
-const opener={size:button('<i class="dot"></i>','Size and flow','[ ]',()=>toggle('size'),opens),color:button('<i class="swatch"></i>','Color','',()=>toggle('color'),opens),more:button(icon('more'),'More','',()=>toggle('more'),opens)};
-const peelButton=button(icon('peel'),'Peel tape, tap a piece','',()=>{ state.peel=!state.peel; tools(); tell(peelButton,touch?1100:0); });
-const pad=el('div',{id:'tilt',tabindex:0,role:'button','aria-label':'Gravity','data-key':'g'},'<b></b>');
+const opener={size:button(icon('size'),'Size and flow','[ ]',()=>toggle('size'),opens),color:button('<i class="swatch"></i>','Color','',()=>toggle('color'),opens),more:button(icon('more'),'More','',()=>toggle('more'),opens)};
+const peelButton=button(icon('peel'),'Remove tape, tap a piece','',()=>{ state.peel=!state.peel; tools(); tell(peelButton,touch?1100:0); });
+const pad=el('div',{id:'tilt',tabindex:0,role:'button','aria-label':'Tilt','data-key':'g'},'<b></b>'+icon('tilt'));
 const panels={size:el('div',{class:'panel',id:'sizes',role:'dialog','aria-label':'Size'}),color:el('div',{class:'panel',id:'colors',role:'dialog','aria-label':'Colors'}),more:el('div',{class:'panel',id:'more',role:'menu','aria-label':'More'})};
 bar.append(grip,...toolButtons,opener.size,opener.color,peelButton,pad,opener.more,...Object.values(panels));
 
@@ -134,7 +135,7 @@ slider.onchange=()=>previewEnd(500);
 function tools(){
   TOOLS.forEach(([id],i)=>toolButtons[i].setAttribute('aria-pressed',id===state.tool));
   opener.color.hidden=['alcohol','scrape','air','tape'].includes(state.tool); peelButton.hidden=state.tool!=='tape'; peelButton.setAttribute('aria-pressed',state.peel);
-  const v=state.size, d=3+v*18, sw=opener.color.firstChild; opener.size.firstChild.style.cssText=`width:${d}px;height:${d}px`; slider.value=v; const f=FLOWS[state.tool]; flowSlider.parentNode.hidden=!f; if(f){ flowSlider.value=flow(); flowSlider.previousSibling.textContent=f[0]; flowSlider.setAttribute('aria-label',f[0]); }
+  const v=state.size, sw=opener.color.firstChild; slider.value=v; const f=FLOWS[state.tool]; flowSlider.parentNode.hidden=!f; if(f){ flowSlider.value=flow(); flowSlider.previousSibling.textContent=f[0]; flowSlider.setAttribute('aria-label',f[0]); }
   sw.style.background=state.clear?'none':state.color; sw.innerHTML=state.clear?icon('drop'):''; place();
 }
 function choose(hex){ state.color=hex; state.clear=false; memory.set('color',hex); colors(); tools(); }
@@ -150,8 +151,8 @@ function colors(){
 }
 function more(){
   const d=state.theme==='dark', item=(ic,text,key,fn)=>{ const b=button(icon(ic)+`<span>${text}</span>`,text,'',()=>{ shut(); fn(); },{role:'menuitem'}); if(!touch) b.append(el('kbd',{},key)); return b; };
-  panels.more.replaceChildren(item('dry','Dry now','d',dry),...apple&&shares?[item('share','Share or save image','s',share)]:[item('save','Save image','s',save),...touch&&shares?[item('share','Share image','',share)]:[]],item(d?'sun':'moon',d?'Light sheet':'Dark sheet','l',()=>setTheme(d?'light':'dark',true)),
-    ...tape.any?[item('peel','Remove all tape','t',peelAll)]:[],...penUsed?[item(fingersToo?'brush':'hand',fingersToo?'Paint with pen only':'Paint with fingers too','f',()=>{ fingersToo=!fingersToo; memory.set('fingers',+fingersToo); more(); })]:[],item('page','New sheet','n',clear),...previous?.theme===state.theme?[item('undo','Last sheet back','z',bringBack)]:[],
+  panels.more.replaceChildren(item('dry','Dry paint','d',dry),shares?item('share','Save or share','s',share):item('save','Save image','s',save),item(d?'sun':'moon',d?'Light paper':'Dark paper','l',()=>setTheme(d?'light':'dark',true)),
+    ...tape.any?[item('peel','Remove all tape','t',peelAll)]:[],...penUsed?[item(fingersToo?'brush':'hand',fingersToo?'Paint with pen only':'Paint with fingers too','f',()=>{ fingersToo=!fingersToo; memory.set('fingers',+fingersToo); more(); })]:[],item('page','New painting','n',clear),...previous?.theme===state.theme?[item('undo','Bring back last painting','z',bringBack)]:[],
     el('div',{id:'about'},`<a href="https://carlsverre.com/" target="_blank" rel="noopener">a carlsverre project</a><span>${__VERSION__}</span>`));
 }
 
@@ -201,7 +202,7 @@ const asks=[window.DeviceOrientationEvent,window.DeviceMotionEvent].find(e=>e?.r
 function setTilt(x,y){ const l=Math.max(1,Math.hypot(x,y)); x/=l; y/=l; sim.tilt=[x,y]; pad.firstChild.style.transform=`translate(${x*10}px,${y*10}px)`; wake(); }
 function setGravity(mode,note=''){ gravity.mode=mode; gravity.note=note; pad.className=mode; pad.setAttribute('aria-pressed',mode!=='off');
   for(const [t,f] of [['deviceorientation',turned],['devicemotion',pulled]]){ removeEventListener(t,f); if(mode==='sensor') addEventListener(t,f); } if(mode!=='sensor') setTilt(...(mode==='hand'?gravity.hand:[0,0]));
-  pad.dataset.label=note||{off:gravity.can?'Gravity off, tap to turn on':'Level, drag or click to tilt',hand:gravity.can?'Tilted by hand, tap for off':'Tilted, click to level',sensor:'Follows gravity, tap for off'}[mode]; }
+  pad.dataset.label=note||{off:gravity.can?'Tilt is off, tap to turn on':'Level, drag or click to tilt',hand:gravity.can?'Tilted by hand, tap for off':'Tilted, click to level',sensor:'Follows gravity, tap for off'}[mode]; }
 const allowed=async()=>!asks||await asks.requestPermission()==='granted';
 function follow(){ gravity.seen=false; setGravity('sensor'); memory.set('gravity',1);
   setTimeout(()=>{ if(gravity.seen||gravity.mode!=='sensor') return; if(!asks) gravity.can=false; setGravity('off',asks?'No signal from the motion sensor, tap to try again':'No motion sensor, drag to tilt'); tell(pad,4000); },3000); }
@@ -320,7 +321,7 @@ addEventListener('keydown',e=>{
   if(arrow){ e.preventDefault(); return byHand(Math.round((sim.tilt[0]+arrow[0]*.2)*10)/10,Math.round((sim.tilt[1]+arrow[1]*.2)*10)/10); }
   if(k==='escape'){ shut(); document.activeElement?.blur(); }
   if(TOOLS[k-1]) return use(TOOLS[k-1][0]);
-  ({d:dry,n:clear,z:bringBack,t:peelAll,s:apple&&shares?share:save,l:()=>setTheme(state.theme==='dark'?'light':'dark',true),0:()=>setGravity('off'),g:toggleGravity,'[':()=>resize(-.05),']':()=>resize(.05),',':()=>setFlow(flow()-.1),'.':()=>setFlow(flow()+.1)})[k]?.();
+  ({d:dry,n:clear,z:bringBack,t:peelAll,s:shares?share:save,l:()=>setTheme(state.theme==='dark'?'light':'dark',true),0:()=>setGravity('off'),g:toggleGravity,'[':()=>resize(-.05),']':()=>resize(.05),',':()=>setFlow(flow()-.1),'.':()=>setFlow(flow()+.1)})[k]?.();
 });
 
 // Loop: fixed 60 Hz ticks, fewer substeps when the graphics chip cannot keep up. The next frame is always asked for first:
