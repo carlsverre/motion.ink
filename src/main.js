@@ -17,7 +17,7 @@ const ICON={
   drop:'<path d="M12 3.5c-3 5-5.5 7.5-5.5 11a5.5 5.5 0 0 0 11 0c0-3.5-2.5-6-5.5-11z"/>',
   plus:'<path d="M12 6v12M6 12h12"/>', undo:'<path d="M8 5 4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3"/>', page:'<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>',
   sun:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/>',
-  moon:'<path d="M19 14.5A8 8 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>', save:'<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
+  moon:'<path d="M19 14.5A8 8 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>', share:'<path d="M12 15V4M8 7.5 12 3.5l4 4M8 11H6v9h12v-9h-2"/>', save:'<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
   more:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="2.6"/>',
   dry:'<path d="M7 4c-2 2.5 2 4 0 6.5M12 4c-2 2.5 2 4 0 6.5M17 4c-2 2.5 2 4 0 6.5M4 15h16M4 19h16"/>',
 };
@@ -45,6 +45,11 @@ const inks={}, light=hex=>[1,3,5].reduce((a,i,j)=>a+(parseInt(hex.substr(i,2),16
 function paint(hex,m=state.medium){ const dark=state.theme==='dark', pale=.5*light(hex)**4;
   return inks[m+state.theme+hex]??=pigment(hex,m==='wax'?(dark?.8:.45):dark?(m==='ink'?.5:.62):(m==='ink'?.02:.06)+pale,m==='watercolor'?.35:0); }
 const currentInk=()=>state.clear?null:paint(state.color);
+
+// A page may not write to Photos by itself. On iPhone and iPad the share sheet offers Save Image while a download ends up in Files, so
+// there sharing is saving; on Android downloads show up among the photos. An iPad says it is a Mac, but Macs have no touch screen.
+const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||/Mac/.test(navigator.platform)&&navigator.maxTouchPoints>1;
+const shares=(()=>{ try{ return !!navigator.canShare?.({files:[new File(['x'],'pigment.jpg',{type:'image/jpeg'})]}); }catch{ return false; } })();
 
 // Renderers. Hardware is the default; software steps in when there is no usable graphics chip.
 let sim, renderer, switching=false;
@@ -145,7 +150,7 @@ function colors(){
 }
 function more(){
   const d=state.theme==='dark', item=(ic,text,key,fn)=>{ const b=button(icon(ic)+`<span>${text}</span>`,text,'',()=>{ shut(); fn(); },{role:'menuitem'}); if(!touch) b.append(el('kbd',{},key)); return b; };
-  panels.more.replaceChildren(item('dry','Dry now','d',dry),item('save','Save image','s',save),item(d?'sun':'moon',d?'Light sheet':'Dark sheet','l',()=>setTheme(d?'light':'dark',true)),
+  panels.more.replaceChildren(item('dry','Dry now','d',dry),...apple&&shares?[item('share','Share or save image','s',share)]:[item('save','Save image','s',save),...touch&&shares?[item('share','Share image','',share)]:[]],item(d?'sun':'moon',d?'Light sheet':'Dark sheet','l',()=>setTheme(d?'light':'dark',true)),
     ...tape.any?[item('peel','Remove all tape','t',peelAll)]:[],...penUsed?[item(fingersToo?'brush':'hand',fingersToo?'Paint with pen only':'Paint with fingers too','f',()=>{ fingersToo=!fingersToo; memory.set('fingers',+fingersToo); more(); })]:[],item('page','New sheet','n',clear),...previous?.theme===state.theme?[item('undo','Last sheet back','z',bringBack)]:[],
     el('div',{id:'about'},`<a href="https://carlsverre.com/" target="_blank" rel="noopener">a carlsverre project</a><span>${__VERSION__}</span>`));
 }
@@ -157,14 +162,9 @@ function dry(){ sim.dryLeft=160; touched(); wake(); }
 let previous=null;                              // the sheet put away last, to bring back once
 function clear(){ if(switching||sim.blank) return; drop(); waxInk=null; try{ previous={theme:state.theme,g:sim.groundNow(),strips:tape.strips}; }catch{} tape.clear(); taped(); sim.clear(); sim.suit(state.medium); touched(); more(); wake(); }
 function bringBack(){ if(switching||previous?.theme!==state.theme) return; const p=previous; previous=null; drop(); waxInk=null; sim.restore(p.g); tape.strips=p.strips; tape.draw(); taped(); touched(); more(); wake(); }
-// A page may not write to Photos by itself. On iPhone and iPad the share sheet offers Save Image, a download would end up in Files;
-// on Android downloads show up among the photos. An iPad says it is a Mac, but Macs have no touch screen.
-const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||/Mac/.test(navigator.platform)&&navigator.maxTouchPoints>1;
-async function hand(blob){
-  if(!blob) return console.warn('Could not make the image.'); const files=[new File([blob],'pigment.jpg',{type:blob.type})];
-  if(apple&&navigator.canShare?.({files})) try{ return await navigator.share({files}); }catch(e){ if(e.name==='AbortError') return; console.warn('Could not share:',e.message); }
-  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='pigment.jpg'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1e4); }
-function save(){ sim.draw(); const c=el('canvas',{width:sim.canvas.width,height:sim.canvas.height}), x=c.getContext('2d'); x.drawImage(sim.canvas,0,0); if(tape.any) x.drawImage(tape.canvas,0,0,c.width,c.height); c.toBlob(hand,'image/jpeg',.95); }
+function picture(then){ sim.draw(); const c=el('canvas',{width:sim.canvas.width,height:sim.canvas.height}), x=c.getContext('2d'); x.drawImage(sim.canvas,0,0); if(tape.any) x.drawImage(tape.canvas,0,0,c.width,c.height); c.toBlob(b=>b?then(b):console.warn('Could not make the image.'),'image/jpeg',.95); }
+function save(){ picture(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='pigment.jpg'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1e4); }); }
+function share(){ picture(async b=>{ try{ await navigator.share({files:[new File([b],'pigment.jpg',{type:b.type})]}); }catch(e){ if(e.name!=='AbortError'){ console.warn('Could not share:',e.message); save(); } } }); }
 
 // Where the bar is: its center as a share of the window. The style sheet passes the safe areas on.
 let spot=recallJSON('bar',null), haul=null;
@@ -320,7 +320,7 @@ addEventListener('keydown',e=>{
   if(arrow){ e.preventDefault(); return byHand(Math.round((sim.tilt[0]+arrow[0]*.2)*10)/10,Math.round((sim.tilt[1]+arrow[1]*.2)*10)/10); }
   if(k==='escape'){ shut(); document.activeElement?.blur(); }
   if(TOOLS[k-1]) return use(TOOLS[k-1][0]);
-  ({d:dry,n:clear,z:bringBack,t:peelAll,s:save,l:()=>setTheme(state.theme==='dark'?'light':'dark',true),0:()=>setGravity('off'),g:toggleGravity,'[':()=>resize(-.05),']':()=>resize(.05),',':()=>setFlow(flow()-.1),'.':()=>setFlow(flow()+.1)})[k]?.();
+  ({d:dry,n:clear,z:bringBack,t:peelAll,s:apple&&shares?share:save,l:()=>setTheme(state.theme==='dark'?'light':'dark',true),0:()=>setGravity('off'),g:toggleGravity,'[':()=>resize(-.05),']':()=>resize(.05),',':()=>setFlow(flow()-.1),'.':()=>setFlow(flow()+.1)})[k]?.();
 });
 
 // Loop: fixed 60 Hz ticks, fewer substeps when the graphics chip cannot keep up. The next frame is always asked for first:
