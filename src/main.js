@@ -157,7 +157,7 @@ function dry(){ sim.dryLeft=160; touched(); wake(); }
 let previous=null;                              // the sheet put away last, to bring back once
 function clear(){ if(switching||sim.blank) return; drop(); waxInk=null; try{ previous={theme:state.theme,g:sim.groundNow(),strips:tape.strips}; }catch{} tape.clear(); taped(); sim.clear(); sim.suit(state.medium); touched(); more(); wake(); }
 function bringBack(){ if(switching||previous?.theme!==state.theme) return; const p=previous; previous=null; drop(); waxInk=null; sim.restore(p.g); tape.strips=p.strips; tape.draw(); taped(); touched(); more(); wake(); }
-function save(){ sim.draw(); const c=el('canvas',{width:sim.canvas.width,height:sim.canvas.height}), x=c.getContext('2d'); x.drawImage(sim.canvas,0,0); if(tape.any) x.drawImage(tape.canvas,0,0,c.width,c.height); c.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='pigment.png'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1e4); }); }
+function save(){ sim.draw(); const c=el('canvas',{width:sim.canvas.width,height:sim.canvas.height}), x=c.getContext('2d'); x.drawImage(sim.canvas,0,0); if(tape.any) x.drawImage(tape.canvas,0,0,c.width,c.height); c.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='pigment.jpg'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1e4); },'image/jpeg',.95); }
 
 // Where the bar is: its center as a share of the window. The style sheet passes the safe areas on.
 let spot=recallJSON('bar',null), haul=null;
