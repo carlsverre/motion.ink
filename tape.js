@@ -1,40 +1,36 @@
-// Blue painter's tape. Strips are kept as paths in css pixels, drawn on their own canvas above the painting, and handed to the
-// sheet as a mask of its cells: a wall for everything the engines do, so nothing gets on, under or out of it.
+// Blue painter's tape, in straight pieces: [x0,y0,x1,y1,width] in css pixels. They are drawn on their own canvas above the painting
+// and handed to the sheet as a mask of its cells: a wall for everything the engines do, so nothing gets on, under or out of it.
 export class Tape {
   strips=[]; now=null;
-  constructor(canvas){ this.canvas=canvas; this.ctx=canvas.getContext('2d'); this.done=document.createElement('canvas'); this.grid=document.createElement('canvas'); this.crepe=crepe(); }
-  get any(){ return this.strips.some(s=>!s.peel); }
-  size(w,h,dpr){ for(const c of [this.canvas,this.done]){ c.width=Math.round(w*dpr); c.height=Math.round(h*dpr); } this.dpr=dpr; this.redraw(); }
-  redraw(){ const d=this.done.getContext('2d'); d.setTransform(1,0,0,1,0,0); d.clearRect(0,0,this.done.width,this.done.height); d.setTransform(this.dpr,0,0,this.dpr,0,0); for(const s of this.strips) this.draw(d,s); this.show(); }
-  show(){ const {ctx:c,canvas}=this; c.setTransform(1,0,0,1,0,0); c.clearRect(0,0,canvas.width,canvas.height); c.drawImage(this.done,0,0); if(this.now){ c.setTransform(this.dpr,0,0,this.dpr,0,0); this.draw(c,this.now); } }
-  start(x,y,width,peel){ this.now={width,peel,pts:[[x,y]]}; }
-  // returns true when the strip got longer
-  pull(x,y){ const p=this.now?.pts, l=p?.at(-1); if(!l||Math.hypot(x-l[0],y-l[1])<(p.length>1?3:1)) return false; p.push([+x.toFixed(1),+y.toFixed(1)]); return true; }
-  end(){ const s=this.now; this.now=null; if(!s||(s.pts.length<2&&!s.peel)) return this.show(); if(!s.peel) straighten(s); this.strips.push(s); if(!this.any) this.strips=[]; this.redraw(); }
-  clear(){ this.strips=[]; this.now=null; this.redraw(); }
-  path(c,s){ const p=s.pts; c.beginPath(); c.moveTo(...p[0]); if(p.length<2) c.lineTo(p[0][0]+.01,p[0][1]);
-    for(let i=1;i<p.length-1;i++) c.quadraticCurveTo(...p[i],(p[i][0]+p[i+1][0])/2,(p[i][1]+p[i+1][1])/2); if(p.length>1) c.lineTo(...p.at(-1)); }
-  draw(c,s){
-    c.save(); c.lineJoin='round'; c.lineCap=s.peel?'round':'butt'; c.lineWidth=s.width; this.path(c,s);
-    if(s.peel){ c.globalCompositeOperation='destination-out'; c.stroke(); c.restore(); return; }
-    c.save(); c.shadowColor='#00000055'; c.shadowBlur=3*this.dpr; c.shadowOffsetY=this.dpr; c.strokeStyle='#2c74d6'; c.stroke(); c.restore();
-    const a=s.pts[0], b=s.pts.at(-1), t=c.createPattern(this.crepe,'repeat'); t.setTransform(new DOMMatrix().translateSelf(...a).rotateSelf(Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI).scaleSelf(.5)); c.strokeStyle=t; c.stroke();
-    c.restore();
-  }
-  // One byte per cell, 1 under tape. The same paths, drawn on the grid of the sheet.
+  constructor(canvas){ this.canvas=canvas; this.grid=document.createElement('canvas'); this.crepe=crepe(); }
+  get any(){ return this.strips.length>0; }
+  size(w,h,dpr){ this.canvas.width=Math.round(w*dpr); this.canvas.height=Math.round(h*dpr); this.dpr=dpr; this.draw(); }
+  start(x,y,width){ this.now=[x,y,x,y,width]; }
+  pull(x,y){ const s=this.now; s[2]=x; s[3]=y; // it clicks to level, upright and diagonal when nearly so
+    const a=Math.atan2(y-s[1],x-s[0]), b=Math.round(a/(Math.PI/4))*Math.PI/4, l=Math.hypot(x-s[0],y-s[1]); if(Math.abs(a-b)<.03){ s[2]=s[0]+Math.cos(b)*l; s[3]=s[1]+Math.sin(b)*l; } this.draw(); }
+  // Pressed down on the sheet. Too short a piece is none.
+  end(){ const s=this.now; this.now=null; const ok=s&&Math.hypot(s[2]-s[0],s[3]-s[1])>6; if(ok) this.strips.push(s.map(v=>Math.round(v*10)/10)); this.draw(); return ok; }
+  // Takes off the topmost piece at a point and returns it.
+  peel(x,y,slack=8){ for(let i=this.strips.length-1;i>=0;i--){ const [a,b,c,d,w]=this.strips[i], l=Math.hypot(c-a,d-b), ux=(c-a)/l, uy=(d-b)/l, t=(x-a)*ux+(y-b)*uy, n=Math.abs((x-a)*uy-(y-b)*ux);
+    if(n<w/2+slack&&t>-slack&&t<l+slack){ const [s]=this.strips.splice(i,1); this.draw(); return s; } } return null; }
+  clear(){ this.strips=[]; this.now=null; this.draw(); }
+  draw(){ const c=this.canvas.getContext('2d'); c.setTransform(1,0,0,1,0,0); c.clearRect(0,0,this.canvas.width,this.canvas.height); for(const s of this.strips) this.piece(c,s); if(this.now) this.piece(c,this.now,true); }
+  piece(c,[x0,y0,x1,y1,w],held){
+    const l=Math.hypot(x1-x0,y1-y0); if(l<2) return; const k=this.dpr, tooth=i=>((i*7919+Math.round(w*13))%7)/7*Math.min(3,w*.12);
+    c.save(); c.setTransform(k,0,0,k,0,0); c.translate(x0,y0); c.rotate(Math.atan2(y1-y0,x1-x0));
+    c.beginPath(); const n=Math.max(3,Math.round(w/3)); for(let i=0;i<=n;i++) c.lineTo(tooth(i),w*(i/n-.5)); for(let i=n;i>=0;i--) c.lineTo(l-tooth(i+3),w*(i/n-.5)); c.closePath();   // ends torn off
+    c.save(); c.shadowColor=held?'#00000066':'#00000040'; c.shadowBlur=(held?14:2.5)*k; c.shadowOffsetY=(held?7:.8)*k; c.fillStyle='#2f74d0'; c.globalAlpha=held?.9:1; c.fill(); c.restore();
+    c.clip(); c.globalAlpha=held?.75:1; const t=c.createPattern(this.crepe,'repeat'); t.setTransform(new DOMMatrix().scaleSelf(.5)); c.fillStyle=t; c.fillRect(0,-w/2,l,w);
+    const g=c.createLinearGradient(0,-w/2,0,w/2); g.addColorStop(0,'#ffffff30'); g.addColorStop(.08,'#ffffff10'); g.addColorStop(.9,'#00000000'); g.addColorStop(1,'#00000028'); c.fillStyle=g; c.fillRect(0,-w/2,l,w);
+    c.restore(); }
+  // One byte per cell, 1 under tape.
   mask(w,h,scale){
-    const all=this.now?[...this.strips,this.now]:this.strips, out=new Uint8Array(w*h); if(!all.some(s=>!s.peel)) return out;
-    const g=this.grid; g.width=w; g.height=h; const c=g.getContext('2d',{willReadFrequently:true}); c.setTransform(scale,0,0,scale,0,0);
-    for(const s of all){ c.lineJoin='round'; c.lineCap=s.peel?'round':'butt'; c.lineWidth=Math.max(s.width,1.5/scale); c.globalCompositeOperation=s.peel?'destination-out':'source-over'; this.path(c,s); c.stroke(); }
-    const d=c.getImageData(0,0,w,h).data; for(let i=0,j=3;i<out.length;i++,j+=4) out[i]=d[j]>110?1:0; return out;
-  }
+    const out=new Uint8Array(w*h), g=this.grid; g.width=w; g.height=h; const c=g.getContext('2d',{willReadFrequently:true}); c.setTransform(scale,0,0,scale,0,0);
+    for(const [a,b,x,y,wide] of this.strips){ c.lineWidth=Math.max(wide,1.5/scale); c.beginPath(); c.moveTo(a,b); c.lineTo(x,y); c.stroke(); }
+    const d=c.getImageData(0,0,w,h).data; for(let i=0,j=3;i<out.length;i++,j+=4) out[i]=d[j]>110?1:0; return out; }
 }
-// Tape is stiff: a strip that was meant to be straight is.
-function straighten(s){ const p=s.pts, a=p[0], b=p.at(-1), l=Math.hypot(b[0]-a[0],b[1]-a[1]); if(l<8) return;
-  if(p.every(q=>Math.abs((q[0]-a[0])*(b[1]-a[1])-(q[1]-a[1])*(b[0]-a[0]))/l<Math.max(4,l*.03,s.width*.12))) s.pts=[a,b]; }
-// Crepe paper: fine irregular wrinkles across the strip.
-function crepe(){ const c=document.createElement('canvas'); c.width=c.height=256; const x=c.getContext('2d'), d=x.createImageData(256,256); let r=5; const R=()=>(r=r*16807%2147483647)/2147483647;
-  const col=Float32Array.from({length:256},R), wav=Float32Array.from({length:256},()=>(R()-.5)*3);
-  for(let j=0;j<256;j++) for(let i=0;i<256;i++){ const u=i+wav[j>>4]*(1-(j&15)/16)+wav[(j>>4)+1&255]*(j&15)/16, k=Math.floor(u)&255, f=u-Math.floor(u), v=(col[k]*(1-f)+col[k+1&255]*f-.5)*.3+(R()-.5)*.1, o=(j*256+i)*4;
-    d.data[o]=44+v*110; d.data[o+1]=112+v*130; d.data[o+2]=214+v*110; d.data[o+3]=255; }
+// Crepe paper: soft, irregular wrinkles across the strip.
+function crepe(){ const S=256, c=document.createElement('canvas'); c.width=c.height=S; const x=c.getContext('2d'), d=x.createImageData(S,S); let r=5; const R=()=>(r=r*16807%2147483647)/2147483647;
+  const fine=Float32Array.from({length:S},R), broad=Float32Array.from({length:S/8},R), sway=Float32Array.from({length:S/8},()=>(R()-.5)*9), at=(a,u)=>{ const i=Math.floor(u), f=u-i, n=a.length; return a[((i%n)+n)%n]*(1-f)+a[((i+1)%n+n)%n]*f; };
+  for(let j=0;j<S;j++) for(let i=0;i<S;i++){ const u=i+at(sway,j/8), v=(at(fine,u/2)-.5)*.11+(at(broad,u/8)-.5)*.12+(R()-.5)*.035, o=(j*S+i)*4; d.data[o]=47+v*130; d.data[o+1]=116+v*140; d.data[o+2]=208+v*120; d.data[o+3]=255; }
   x.putImageData(d,0,0); return c; }

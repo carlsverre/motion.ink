@@ -320,10 +320,58 @@ void main(){
 export const STAMP = HEAD + STAMP_;
 export const STAMP_FORCE = HEAD + '#define FORCE\n' + STAMP_;
 
-// A palette knife scraping: it takes off what lies on the sheet, film first, then what has dried, and drags some of it along.
-// Peaks come clean, the tooth and the knife's nicks keep a residue, and a burr is left at its ends. Compiled for each group of layers.
+// The hard edge of a palette knife, one straight move per pass: seg = where the edge was and is, sr = half its length, way so far,
+// -, pressure. It shears off what stands above it and pushes that along as a ridge, which stays as a pile where the knife stops.
+// It is rough: it skips, its nicks leave lines, the tooth keeps its share, and what sticks gives way a little with every pass.
 const SCRAPE_ = NOISE + `
-uniform sampler2D A, P0, P1, D0, D1, H, B; uniform vec4 seg[16], sr[16]; uniform int count, medium; uniform float seed; uniform vec3 bare;
+uniform sampler2D A, P0, P1, D0, D1, H, B; uniform vec4 seg[16], sr[16]; uniform int medium; uniform float seed; uniform vec3 bare;
+#ifdef FILM
+layout(location=0) out vec4 oA; layout(location=1) out vec4 o0; layout(location=2) out vec4 o1;
+#elif defined(GROUND)
+out vec4 oB;
+#else
+layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
+#endif
+// How much stays of the film (x), the last dried coat (y), the older ground's relief (z) and color (w) where the edge goes over.
+// Each protects what lies under it, and the older, the harder: a coat gives way slowly, the ground ten times slower.
+float coat(ivec2 c){ return texelFetch(D0,c,0).w/1.5*WAX(vec4(texelFetch(B,c,0).a)); }          // height of a dried coat of wax
+vec4 stay(ivec2 c, float side, float run){
+  vec4 h=texelFetch(H,c,0); if(TAPE(h)) return vec4(1); vec2 x=vec2(c)+.5;
+  float w=texelFetch(A,c,0).x, m=texelFetch(P0,c,0).w, dry=texelFetch(D0,c,0).w, old=coat(c), r=sr[0].x, press=sr[0].w, low=1.-h.x;
+  float nick=smoothstep(.66,.8,vn(vec2(side*min(.5,11./r)+seed,run*.008))), skip=smoothstep(.54,.74,.65*vn(x/5.5+seed)+.35*vn(x/2.1-seed)), crumb=smoothstep(.78,.85,vn(x/2.4+seed*3.));
+  float rough=clamp(.8*nick+skip*(1.3-press),0.,1.), gap=(medium==3?.05+.3*low:.025+.07*low)*(1.5-press)+rough*(medium==3?.6:.2)+crumb*.3, give=(.05+.2*press)*(1.-.6*low)*(1.-.7*rough);
+  float film=w>gap?gap/w:1.-give, free=1.-smoothstep(.02,.2,medium==3?w:m*.3), deep=free*(1.-smoothstep(.05,.6,dry)), edge=gap*1.3+.08;
+  return vec4(film, 1.-free*(old>edge?(1.-edge/old)*(.2+.5*press):give*.6), 1.-deep*.1*give, 1.-deep*.1*give);
+}
+void main(){
+  q=ivec2(gl_FragCoord.xy); vec2 x=vec2(q)+.5, d=seg[0].zw-seg[0].xy, y=x-seg[0].xy; float L=length(d), r=sr[0].x; vec2 u=d/max(L,1e-4);
+  float t=dot(y,u), side=dot(y,vec2(-u.y,u.x)), lump=vn(vec2(side*.33+seed,sr[0].y*.05)), T=clamp(r*.4,3.,16.)*(.45+1.1*lump), back=min(6.,.15*abs(side)); int part=0;
+  if(L>1e-3&&abs(side)<r&&!TAPE(F(H,ivec2(0)))) part=t>-back&&t<=L?1:t>L&&t<L+T?2:0;
+  vec4 s=vec4(1), gA=vec4(0), g0=vec4(0), g1=vec4(0);
+  if(part==1) s=stay(q,side,sr[0].y+t);
+  if(part==2){                                   // in front of the edge: all that came off along this line
+    int n=int(clamp(ceil(L),1.,12.)); float share=(L/float(n))*1.5*(1.-(t-L)/T*.667)/T;
+    for(int i=0;i<n;i++){ float a=L*(float(i)+.5)/float(n); ivec2 c=ivec2(floor(x-u*(t-a))); if(c.x<0||c.y<0||c.x>=N.x||c.y>=N.y) continue;
+      vec4 k=(1.-stay(c,side,sr[0].y+a))*share; gA+=texelFetch(A,c,0)*k.x; if(medium==3) gA.x+=coat(c)*k.y;
+      g0+=texelFetch(P0,c,0)*k.x+texelFetch(D0,c,0)*k.y; g1+=texelFetch(P1,c,0)*k.x+texelFetch(D1,c,0)*k.y; }
+  }
+#ifdef FILM
+  vec4 a=F(A,ivec2(0)); oA=vec4(a.x*s.x,a.y,a.zw*s.x)+vec4(gA.x,0,gA.zw); o0=F(P0,ivec2(0))*s.x+g0; o1=F(P1,ivec2(0))*s.x+g1;
+#elif defined(GROUND)
+  vec4 b=F(B,ivec2(0)); oB=vec4(mix(bare,b.rgb,s.w),sign(b.a)*max(0.,abs(b.a)*s.z-.6*coat(q)*(1.-s.y)));
+#else
+  o0=F(D0,ivec2(0))*s.y; o1=F(D1,ivec2(0))*s.y;
+#endif
+}`;
+export const SCRAPE_FILM = HEAD + '#define FILM\n' + SCRAPE_;
+export const SCRAPE_SHEET = HEAD + SCRAPE_;
+export const SCRAPE_GROUND = HEAD + '#define GROUND\n' + SCRAPE_;
+
+// Onto a grid k times as fine. What the source does not cover stays as it is.
+// Where a piece of tape came off: its walls followed the cells, its edge was a straight line. Cells on that line get the share of
+// what lay under the tape and of what was painted beside it that the line gives them.
+const SEAM_ = `
+uniform sampler2D A, P0, P1, D0, D1, H, B; uniform vec4 piece; uniform float width;
 #ifdef FILM
 layout(location=0) out vec4 oA; layout(location=1) out vec4 o0; layout(location=2) out vec4 o1;
 #elif defined(GROUND)
@@ -332,33 +380,23 @@ out vec4 oB;
 layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
 #endif
 void main(){
-  q=ivec2(gl_FragCoord.xy); vec2 x=vec2(q)+.5, way=vec2(0); float hit=0., keep=1., burr=0., h=F(H,ivec2(0)).x; bool taped=TAPE(F(H,ivec2(0)));
-  for(int i=0;i<count&&!taped;i++){
-    vec4 g=seg[i], s=sr[i]; vec2 d=g.zw-g.xy; float L=length(d); vec2 u=L>1e-3?d/L:vec2(1,0), y=x-g.xy;
-    float r=s.x, t=dot(y,u), side=dot(y,vec2(-u.y,u.x)); if(abs(side)>=r||t<-r||t>L+r) continue;
-    float ch=sqrt(max(r*r-side*side,.01)), pass=max(0.,min(L,t+ch)-max(s.z>.5?t-ch:0.,t-ch))/(2.*ch); if(pass<=0.) continue;
-    float run=s.y+t, g1=vn(vec2(side*min(.45,9./r)+seed,run*.006)), g2=vn(vec2(side*1.3-seed,run*.03));
-    hit+=pass; burr=max(burr,smoothstep(.84,.97,abs(side)/r)*step(3.,r)); way+=u*min(L,9.);
-    keep=min(keep, mix(.02,.8,smoothstep(.3,.85,1.-h+.25*(vn(x/1.7)-.5)+.25*(.7-s.w)))+.5*smoothstep(.62,.85,g1*.6+g2*.4)*(1.2-s.w));
-  }
-  keep=clamp(keep,.02,.95); float left=pow(keep,hit)*(1.-burr)+burr*(1.+.12*min(hit,1.)), pull=.6*min(1.,hit*3.)*(1.-burr); ivec2 from=-ivec2(round(way)); if(TAPE(F(H,from))) from=ivec2(0);
-  vec4 a=F(A,ivec2(0)); float cover=medium==3?smoothstep(.02,.2,a.x):0.;     // a coat of wax is taken off before what lies under it
+  q=ivec2(gl_FragCoord.xy); vec2 x=vec2(q)+.5, along=piece.zw-piece.xy; float l=length(along); along/=l;
+  vec2 across=vec2(-along.y,along.x), y=x-.5*(piece.xy+piece.zw), p=vec2(dot(y,along),dot(y,across)), e=abs(p)-.5*vec2(l,width), n=e.x>e.y?along*sign(p.x):across*sign(p.y);
+  float d=e.x>0.&&e.y>0.?length(e):max(e.x,e.y), c=clamp(.5-d/1.5,0.,1.); ivec2 in_=ivec2(0), out_=ivec2(0);
+  if(c>0.&&c<1.&&!TAPE(F(H,in_))){ in_=ivec2(floor(x-n*(d+min(1.7,.5*width))))-q; out_=ivec2(floor(x+n*(1.7-d)))-q; if(TAPE(F(H,out_))) in_=out_=ivec2(0); }
+  #define BOTH(t) mix(F(t,out_),F(t,in_),c)
 #ifdef FILM
-  oA=a; o0=F(P0,ivec2(0)); o1=F(P1,ivec2(0));
-  if(hit>0.){ vec4 b=F(A,from); oA.xzw=mix(a,b,pull).xzw*left; o0=mix(o0,F(P0,from),pull)*left; o1=mix(o1,F(P1,from),pull)*left; }
+  oA=BOTH(A); o0=BOTH(P0); o1=BOTH(P1);
 #elif defined(GROUND)
-  oB=F(B,ivec2(0));
-  if(hit>0.){ float stay=mix(min(1.,pow(mix(keep,1.,.3),hit)),1.,max(cover,burr)); vec4 b=F(B,from); oB=mix(oB,b,pull*.5*(1.-cover)); oB=vec4(mix(bare,oB.rgb,stay),oB.a*stay); }
+  oB=BOTH(B);
 #else
-  o0=F(D0,ivec2(0)); o1=F(D1,ivec2(0));
-  if(hit>0.){ float stay=min(1.,pow(mix(keep,1.,.15),hit)+burr); o0=mix(o0,F(D0,from),pull*.5)*stay; o1=mix(o1,F(D1,from),pull*.5)*stay; }
+  o0=BOTH(D0); o1=BOTH(D1);
 #endif
 }`;
-export const SCRAPE_FILM = HEAD + '#define FILM\n' + SCRAPE_;
-export const SCRAPE_SHEET = HEAD + SCRAPE_;
-export const SCRAPE_GROUND = HEAD + '#define GROUND\n' + SCRAPE_;
+export const SEAM_FILM = HEAD + '#define FILM\n' + SEAM_;
+export const SEAM_SHEET = HEAD + SEAM_;
+export const SEAM_GROUND = HEAD + '#define GROUND\n' + SEAM_;
 
-// Onto a grid k times as fine. What the source does not cover stays as it is.
 export const COPY = HEAD + `
 uniform sampler2D T0, T1, T2; uniform ivec2 M; uniform float k;
 layout(location=0) out vec4 a; layout(location=1) out vec4 b; layout(location=2) out vec4 c;
@@ -405,6 +443,7 @@ void main(){
   vec2 gs=vec2(sheet(p+vec2(1,0))-sheet(p-vec2(1,0)), sheet(p+vec2(0,1))-sheet(p-vec2(0,1)));
   float tooth = paper==0?.17:.05, fill = exp(-all*3.);
   vec2 g = gs*tooth*fill + gf*(paper==0?.5:.7)*(1.+.5*wax);
+  g/=1.+.35*dot(g,g)/(1.+length(g));          // a steep pile still catches light
   vec3 n=normalize(vec3(-g,1.)), l=normalize(vec3(-.5,-.62,.95));
   float shade=max(dot(n,l),0.)/l.z;
   vec3 sub = base.rgb*mix(1., .93, t.a*float(paper==0));

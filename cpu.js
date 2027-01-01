@@ -17,6 +17,8 @@ export class CpuSheet extends Sheet {
   alloc(w,h){ const c=this.canvas; this.set({medium:this.m.id}); this.x.alloc(w,h,c.width,c.height,this.scale/this.dpr); }
   view(){ const c=this.canvas; this.set({medium:this.m.id}); this.x.set_view(c.width,c.height,this.scale/this.dpr); }
   papers(){ this.set({medium:this.m.id}); this.x.paper(this.kind,this.scale,this.dpr); if(this.mask?.length===this.w*this.h) this.setMask(this.mask); }
+  // A piece of tape came off: [x0,y0,x1,y1,width] in css pixels. Call it after the mask without that piece is set.
+  seam(piece){ this.x.seam(...piece.map(v=>v*this.scale)); }
   // mask: one byte per cell, 1 under tape; null takes all of it off
   setMask(mask){ this.mask=mask; const s=this.layer(6); for(let i=0,j=3;j<s.length;i++,j+=4){ const v=s[j]<-.5?s[j]+2:s[j]; s[j]=mask?.[i]?v-2:v; } }
   layer(i){ return new Float32Array(this.x.memory.buffer,this.x.layer(i),this.w*this.h*4); }
