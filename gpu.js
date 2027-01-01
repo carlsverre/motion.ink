@@ -66,7 +66,7 @@ export class GpuSheet extends Sheet {
   papers(){
     this.free([this.paper,this.fine]);
     this.paper=this.target(this.w,this.h,1,true); this.pass('PAPER',this.paper,{px:1/this.scale,kind:this.kind,taped:this.mask?1:0,M:(this.tape??this.edge[0]).t[0]});
-    this.fine=this.target(this.canvas.width,this.canvas.height,1,true); this.pass('PAPER',this.fine,{px:1/this.dpr,kind:this.kind,taped:0});
+    this.fine=this.target(this.canvas.width,this.canvas.height,1,true); this.pass('PAPER',this.fine,{px:1/this.dpr,kind:this.kind,taped:0,M:this.edge[0].t[0]});
   }
   // mask: one byte per cell, 1 under tape; null takes all of it off
   setMask(mask){
